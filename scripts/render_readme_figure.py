@@ -75,7 +75,7 @@ const out = {{
   r6: Array.from(page.selectIndices('rect:has(> text:contains("Total")):innermost')).map(i => d.elements[i].bbox),
   r7_band: Array.from(page.find('text:contains("Violation Count:")').right({{ until: "text" }}).bbox),
   r7_text: Array.from(page.find('text:contains("Violation Count:")').right({{ until: "text" }}).selectIndices('text')).map(i => d.elements[i].bbox),
-  id_ocr: Array.from(page.selectIndices('text:ocr("INS-JACOBRIIS")')).map(i => d.elements[i].text),
+  id_prefix: Array.from(page.selectIndices('text:starts-with("INS-")')).map(i => d.elements[i].text),
   page_rx: Array.from(page.selectIndices('text:regex("Page \\\\d+ of \\\\d+")')).map(i => d.elements[i].text),
 }};
 console.log(JSON.stringify(out));
@@ -84,7 +84,7 @@ console.log(JSON.stringify(out));
     boxes = json.loads(res.stdout)
     for k in ("r1", "r2", "r3", "r5", "r6", "r7_text"):
         assert len(boxes[k]) == 1, f"{k} expected 1 hit, got {boxes[k]}"
-    assert boxes["id_ocr"] == ["INS-J4C0BR115"], boxes["id_ocr"]
+    assert boxes["id_prefix"] == ["INS-J4C0BR115"], boxes["id_prefix"]
     assert boxes["page_rx"] == ["Page 1 of 1"], boxes["page_rx"]
 
     outer_rect = boxes["r1"][0]

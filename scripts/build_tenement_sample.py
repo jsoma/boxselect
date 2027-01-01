@@ -247,7 +247,7 @@ def main() -> None:
             {"label": "Box with red ID", "query": "rect:has(> text[color~=red])"},
             {"label": "Red ID inside box", "query": "rect > text[color~=red]"},
             {"label": "OCR typo match", "query": 'text:ocr("New Y0rk, N.Y.")'},
-            {"label": "OCR on ID", "query": 'text:ocr("INS-JACOBRIIS")'},
+            {"label": "ID prefix", "query": 'text:starts-with("INS-")'},
             {"label": "Largest font", "query": "text[size=max()]"},
             {"label": "Total cell", "query": 'rect:has(> text:contains("Total")):innermost'},
             {"label": "Thick rule", "query": "line[linewidth=2]"},

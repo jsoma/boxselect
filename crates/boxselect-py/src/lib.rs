@@ -1,0 +1,598 @@
+//! Thin PyO3 bindings for `boxselect` (`boxselect._core`).
+
+use std::collections::BTreeMap;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use boxselect::{
+    color_from_numeric_seq, format_hex, infer_style_from_font as core_infer_style,
+    ocr_score as core_ocr_score, parse_color, BBox, CrossSize, Dir, Direction, Element, Error,
+    Kind, Overlap, Page, Region, RegionOptions, Selector, Value,
+};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PySequence};
+
+create_exception!(_core, SelectorError, PyException);
+create_exception!(_core, SelectorParseError, SelectorError);
+create_exception!(_core, UnsupportedRegexFeatureError, SelectorError);
+create_exception!(_core, InvalidRegexError, SelectorError);
+create_exception!(_core, InvalidBooleanError, SelectorError);
+create_exception!(_core, InvalidArgumentError, SelectorError);
+create_exception!(_core, InvalidColorError, SelectorError);
+create_exception!(_core, InvalidBBoxError, SelectorError);
+
+fn map_err(err: Error) -> PyErr {
+    match err {
+        Error::Parse(m) => SelectorParseError::new_err(m),
+        Error::UnsupportedRegexFeature { pattern, detail } => {
+            UnsupportedRegexFeatureError::new_err(format!("{detail} (pattern={pattern:?})"))
+        }
+        Error::InvalidRegex { pattern, detail } => {
+            InvalidRegexError::new_err(format!("{detail} (pattern={pattern:?})"))
+        }
+        Error::InvalidBoolean { attr, value } => {
+            InvalidBooleanError::new_err(format!("attribute {attr:?}: {value:?} is not a boolean"))
+        }
+        Error::InvalidColor(m) => InvalidColorError::new_err(m),
+        Error::InvalidBBox(m) => InvalidBBoxError::new_err(m),
+        Error::InvalidArgument(m) => InvalidArgumentError::new_err(m),
+        other => PyValueError::new_err(other.to_string()),
+    }
+}
+
+/// Convert a Python color representation (CSS string, scalar grey, 1-tuple grey,
+/// 3-tuple RGB unit-float or 8-bit int, or 4-tuple unit CMYK) into `Option<[u8; 3]>`.
+///
+/// Unrecognized color strings or unsupported tuples consistently yield `Ok(None)`
+/// so one unusual PDF color space never rejects an entire page.
+fn py_to_color(obj: &Bound<'_, PyAny>) -> PyResult<Option<[u8; 3]>> {
+    if obj.is_none()
+        || obj.is_instance_of::<PyBool>()
+        || obj.is_instance_of::<PyBytes>()
+        || obj.is_instance_of::<PyByteArray>()
+    {
+        return Ok(None);
+    }
+    if let Ok(s) = obj.extract::<String>() {
+        return Ok(parse_color(&s).ok());
+    }
+    if let Ok(g) = obj.extract::<f64>() {
+        return Ok(color_from_numeric_seq(&[g]));
+    }
+    if let Ok(seq) = obj.cast::<PySequence>() {
+        let len = seq.len()?;
+        if matches!(len, 1 | 3 | 4) {
+            let mut vals = Vec::with_capacity(len);
+            for i in 0..len {
+                let item = seq.get_item(i)?;
+                if item.is_instance_of::<PyBool>() {
+                    return Ok(None);
+                }
+                let Ok(v) = item.extract::<f64>() else {
+                    return Ok(None);
+                };
+                vals.push(v);
+            }
+            return Ok(color_from_numeric_seq(&vals));
+        }
+    }
+    Ok(None)
+}
+
+fn py_to_value(obj: &Bound<'_, PyAny>) -> Option<Value> {
+    if obj.is_none() {
+        return None;
+    }
+    if obj.is_instance_of::<PyBool>() {
+        return obj.extract::<bool>().ok().map(Value::Bool);
+    }
+    if let Ok(n) = obj.extract::<f64>() {
+        return Some(Value::Number(n));
+    }
+    if let Ok(s) = obj.extract::<String>() {
+        return Some(Value::String(s));
+    }
+    if let Ok(Some(rgb)) = py_to_color(obj) {
+        return Some(Value::Color(rgb));
+    }
+    None
+}
+
+fn dict_get_non_none<'py>(
+    d: &Bound<'py, PyDict>,
+    key: &str,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    match d.get_item(key)? {
+        Some(v) if !v.is_none() => Ok(Some(v)),
+        _ => Ok(None),
+    }
+}
+
+fn py_to_bbox(obj: &Bound<'_, PyAny>) -> PyResult<BBox> {
+    if let Ok(d) = obj.cast::<PyDict>() {
+        let get = |k: &str| -> PyResult<f64> {
+            d.get_item(k)?
+                .ok_or_else(|| InvalidBBoxError::new_err(format!("bbox dict missing {k:?}")))?
+                .extract()
+        };
+        return BBox::new(get("x0")?, get("top")?, get("x1")?, get("bottom")?).map_err(map_err);
+    }
+    let raw: [f64; 4] = obj
+        .extract()
+        .map_err(|e| InvalidBBoxError::new_err(format!("invalid bbox: {e}")))?;
+    BBox::new(raw[0], raw[1], raw[2], raw[3]).map_err(map_err)
+}
+
+fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
+    let d = obj.cast::<PyDict>()?;
+    let kind_str: String = d
+        .get_item("kind")?
+        .ok_or_else(|| PyValueError::new_err("element missing 'kind'"))?
+        .extract()?;
+    let bbox_obj = d
+        .get_item("bbox")?
+        .ok_or_else(|| InvalidBBoxError::new_err("element missing 'bbox'"))?;
+    let bbox = py_to_bbox(&bbox_obj)?;
+
+    let mut el = Element::new(Kind::from_type_str(&kind_str), bbox);
+    if let Some(v) = dict_get_non_none(d, "text")? {
+        el.text = Some(v.extract()?);
+    }
+    if let Some(v) = match dict_get_non_none(d, "font")? {
+        Some(v) => Some(v),
+        None => dict_get_non_none(d, "fontname")?,
+    } {
+        el.font = Some(v.extract()?);
+    }
+    if let Some(v) = dict_get_non_none(d, "size")? {
+        el.size = Some(v.extract()?);
+    }
+    if let Some(v) = dict_get_non_none(d, "bold")? {
+        el.bold = Some(v.extract()?);
+    }
+    if let Some(v) = dict_get_non_none(d, "italic")? {
+        el.italic = Some(v.extract()?);
+    }
+    for key in ["color", "fill_color", "fill"] {
+        if let Some(v) = dict_get_non_none(d, key)? {
+            if let Some(rgb) = py_to_color(&v)? {
+                el.color = Some(rgb);
+                break;
+            }
+        }
+    }
+    for key in ["stroke_color", "stroke"] {
+        if let Some(v) = dict_get_non_none(d, key)? {
+            if let Some(rgb) = py_to_color(&v)? {
+                el.stroke_color = Some(rgb);
+                break;
+            }
+        }
+    }
+    if let Some(v) = dict_get_non_none(d, "filled")? {
+        if v.is_instance_of::<PyBool>() {
+            el.filled = Some(v.extract()?);
+        }
+    }
+    if let Some(v) = dict_get_non_none(d, "stroked")? {
+        if v.is_instance_of::<PyBool>() {
+            el.stroked = Some(v.extract()?);
+        }
+    }
+    if let Some(v) = dict_get_non_none(d, "source")? {
+        el.source = Some(v.extract()?);
+    }
+    if let Some(v) = dict_get_non_none(d, "linewidth")? {
+        el.linewidth = Some(v.extract()?);
+    }
+    if let Some(v) = dict_get_non_none(d, "direction")? {
+        let ds: String = v.extract()?;
+        el.direction = Some(Dir::from_str(&ds).map_err(map_err)?);
+    }
+    if let Some(v) = dict_get_non_none(d, "confidence")? {
+        el.confidence = Some(v.extract()?);
+    }
+
+    let mut attrs = BTreeMap::new();
+    for (top_key, canonical_key) in [
+        ("underline", "underline"),
+        ("underlined", "underline"),
+        ("strike", "strike"),
+        ("strikethrough", "strike"),
+        ("highlight", "highlight"),
+        ("highlighted", "highlight"),
+        ("checked", "checked"),
+    ] {
+        if let Some(v) = d.get_item(top_key)? {
+            if v.is_instance_of::<PyBool>() {
+                attrs.insert(canonical_key.to_string(), Value::Bool(v.extract()?));
+            }
+        }
+    }
+    if let Some(v) = d.get_item("attrs")? {
+        if let Ok(ad) = v.cast::<PyDict>() {
+            for (k, val) in ad.iter() {
+                let ks: String = k.extract()?;
+                if let Some(parsed) = py_to_value(&val) {
+                    attrs.insert(ks, parsed);
+                }
+            }
+        }
+    }
+    el.attrs = attrs;
+    Ok(el)
+}
+
+fn element_to_py_dict(py: Python<'_>, el: &Element) -> PyResult<Py<PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("kind", el.kind.canonical_name())?;
+    d.set_item(
+        "bbox",
+        (el.bbox.x0, el.bbox.top, el.bbox.x1, el.bbox.bottom),
+    )?;
+    d.set_item("text", el.text.as_deref())?;
+    d.set_item("font", el.font.as_deref())?;
+    d.set_item("size", el.size)?;
+    d.set_item("bold", el.bold)?;
+    d.set_item("italic", el.italic)?;
+    d.set_item("color", el.color.map(format_hex))?;
+    d.set_item("stroke_color", el.stroke_color.map(format_hex))?;
+    d.set_item("filled", el.filled)?;
+    d.set_item("stroked", el.stroked)?;
+    d.set_item("linewidth", el.linewidth)?;
+    d.set_item("source", el.source.as_deref())?;
+    d.set_item("direction", el.direction.map(Dir::as_str))?;
+    d.set_item("confidence", el.confidence)?;
+    let attrs_dict = PyDict::new(py);
+    for (k, v) in &el.attrs {
+        match v {
+            Value::Bool(b) => attrs_dict.set_item(k, *b)?,
+            Value::Number(n) => attrs_dict.set_item(k, *n)?,
+            Value::String(s) => attrs_dict.set_item(k, s.as_str())?,
+            Value::Color(rgb) => attrs_dict.set_item(k, format_hex(*rgb))?,
+        }
+    }
+    d.set_item("attrs", attrs_dict)?;
+    Ok(d.unbind())
+}
+
+fn parse_py_elements(elements: &Bound<'_, PyAny>) -> PyResult<Vec<Element>> {
+    let mut parsed = Vec::new();
+    for item in elements.try_iter()? {
+        parsed.push(py_dict_to_element(&item?)?);
+    }
+    Ok(parsed)
+}
+
+fn resolve_selector(query: &Bound<'_, PyAny>) -> PyResult<Arc<Selector>> {
+    if let Ok(compiled) = query.extract::<PyRef<'_, PySelector>>() {
+        return Ok(Arc::clone(&compiled.inner));
+    }
+    let s: String = query.extract()?;
+    Selector::parse(&s).map(Arc::new).map_err(map_err)
+}
+
+fn make_region_opts(
+    until: Option<&Bound<'_, PyAny>>,
+    size: Option<f64>,
+    cross_size: Option<&str>,
+    include_source: bool,
+    include_endpoint: bool,
+    offset: f64,
+) -> PyResult<RegionOptions> {
+    let until_sel = match until {
+        Some(u) if !u.is_none() => Some((*resolve_selector(u)?).clone()),
+        _ => None,
+    };
+    let cs = match cross_size {
+        Some(s) => Some(CrossSize::from_str(s).map_err(map_err)?),
+        None => None,
+    };
+    Ok(RegionOptions {
+        until: until_sel,
+        size,
+        cross_size: cs,
+        include_source,
+        include_endpoint,
+        offset,
+    })
+}
+
+/// Compiled selector keeping parsed AST and pre-compiled regexes in Rust memory.
+#[pyclass(name = "CompiledSelector")]
+struct PySelector {
+    inner: Arc<Selector>,
+}
+
+#[pymethods]
+impl PySelector {
+    #[new]
+    fn new(query: &str) -> PyResult<Self> {
+        let sel = Selector::parse(query).map_err(map_err)?;
+        Ok(Self {
+            inner: Arc::new(sel),
+        })
+    }
+
+    #[getter]
+    fn raw(&self) -> &str {
+        &self.inner.raw
+    }
+
+    fn ast_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.inner.as_ref()).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    fn referenced_fields(&self) -> Vec<String> {
+        self.inner
+            .referenced_fields()
+            .iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn select_indices(&self, elements: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+        let parsed = parse_py_elements(elements)?;
+        self.inner.select_indices(&parsed).map_err(map_err)
+    }
+}
+
+#[pyclass(name = "Region")]
+struct PyRegion {
+    page: Arc<Page>,
+    region: Region,
+}
+
+#[pymethods]
+impl PyRegion {
+    #[getter]
+    fn bbox(&self) -> (f64, f64, f64, f64) {
+        (
+            self.region.bbox.x0,
+            self.region.bbox.top,
+            self.region.bbox.x1,
+            self.region.bbox.bottom,
+        )
+    }
+
+    #[getter]
+    fn source_idx(&self) -> Option<usize> {
+        self.region.source_idx
+    }
+
+    #[getter]
+    fn endpoint_idx(&self) -> Option<usize> {
+        self.region.endpoint_idx
+    }
+
+    #[pyo3(signature = (*, top=0.0, bottom=0.0, left=0.0, right=0.0))]
+    fn expand(&self, top: f64, bottom: f64, left: f64, right: f64) -> PyResult<PyRegion> {
+        let next = self
+            .region
+            .expand(top, bottom, left, right)
+            .map_err(map_err)?;
+        Ok(PyRegion {
+            page: Arc::clone(&self.page),
+            region: next,
+        })
+    }
+
+    #[pyo3(signature = (query, *, overlap="center"))]
+    fn select_indices(&self, query: &Bound<'_, PyAny>, overlap: &str) -> PyResult<Vec<usize>> {
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        self.region
+            .select_indices(&self.page.elements, &sel, ov)
+            .map_err(map_err)
+    }
+
+    #[pyo3(signature = (direction, source_idx, *, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0, overlap="center"))]
+    #[allow(clippy::too_many_arguments)]
+    fn direction_from_index(
+        &self,
+        direction: &str,
+        source_idx: isize,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+        overlap: &str,
+    ) -> PyResult<Option<PyRegion>> {
+        if source_idx < 0 {
+            return Err(InvalidArgumentError::new_err(format!(
+                "source_idx must be non-negative, got {source_idx}"
+            )));
+        }
+        let dir = Direction::from_str(direction).map_err(map_err)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let res = self
+            .region
+            .direction_from_index_with_overlap(
+                &self.page.elements,
+                dir,
+                source_idx as usize,
+                &opts,
+                ov,
+            )
+            .map_err(map_err)?;
+        Ok(res.map(|region| PyRegion {
+            page: Arc::clone(&self.page),
+            region,
+        }))
+    }
+}
+
+#[pyclass(name = "Page")]
+struct PyPage {
+    page: Arc<Page>,
+}
+
+#[pymethods]
+impl PyPage {
+    #[new]
+    #[pyo3(signature = (elements, *, width=None, height=None))]
+    fn new(elements: &Bound<'_, PyAny>, width: Option<f64>, height: Option<f64>) -> PyResult<Self> {
+        let parsed = parse_py_elements(elements)?;
+        let page = Page::new(parsed, width, height).map_err(map_err)?;
+        Ok(Self {
+            page: Arc::new(page),
+        })
+    }
+
+    #[getter]
+    fn width(&self) -> f64 {
+        self.page.width
+    }
+
+    #[getter]
+    fn height(&self) -> f64 {
+        self.page.height
+    }
+
+    fn __len__(&self) -> usize {
+        self.page.elements.len()
+    }
+
+    fn element_dict(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyDict>> {
+        let el = self.page.elements.get(index).ok_or_else(|| {
+            InvalidArgumentError::new_err(format!(
+                "index {index} out of range (page has {} elements)",
+                self.page.elements.len()
+            ))
+        })?;
+        element_to_py_dict(py, el)
+    }
+
+    fn all_elements(&self, py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
+        self.page
+            .elements
+            .iter()
+            .map(|el| element_to_py_dict(py, el))
+            .collect()
+    }
+
+    fn select_indices(&self, query: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+        let sel = resolve_selector(query)?;
+        self.page.select_indices(&sel).map_err(map_err)
+    }
+
+    #[pyo3(signature = (bbox, query, *, overlap="center"))]
+    fn select_in(
+        &self,
+        bbox: &Bound<'_, PyAny>,
+        query: &Bound<'_, PyAny>,
+        overlap: &str,
+    ) -> PyResult<Vec<usize>> {
+        let b = py_to_bbox(bbox)?;
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        self.page.select_in(b, &sel, ov).map_err(map_err)
+    }
+
+    #[pyo3(signature = (direction, source_idx, *, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn direction_from_index(
+        &self,
+        direction: &str,
+        source_idx: isize,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<Option<PyRegion>> {
+        if source_idx < 0 || (source_idx as usize) >= self.page.elements.len() {
+            return Err(InvalidArgumentError::new_err(format!(
+                "source_idx {source_idx} out of range (page has {} elements)",
+                self.page.elements.len()
+            )));
+        }
+        let dir = Direction::from_str(direction).map_err(map_err)?;
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let res = self
+            .page
+            .direction_from_index(dir, source_idx as usize, &opts)
+            .map_err(map_err)?;
+        Ok(res.map(|region| PyRegion {
+            page: Arc::clone(&self.page),
+            region,
+        }))
+    }
+}
+
+#[pyfunction]
+fn parse_json(query: &str) -> PyResult<String> {
+    let sel = Selector::parse(query).map_err(map_err)?;
+    serde_json::to_string(&sel).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+fn referenced_fields(query: &str) -> PyResult<Vec<String>> {
+    let sel = Selector::parse(query).map_err(map_err)?;
+    Ok(sel.referenced_fields().iter().map(str::to_string).collect())
+}
+
+#[pyfunction]
+fn select_indices(elements: &Bound<'_, PyAny>, query: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    let sel = resolve_selector(query)?;
+    let parsed_elements = parse_py_elements(elements)?;
+    sel.select_indices(&parsed_elements).map_err(map_err)
+}
+
+#[pyfunction]
+fn ocr_score(query: &str, candidate: &str) -> f64 {
+    core_ocr_score(query, candidate)
+}
+
+#[pyfunction]
+fn infer_style_from_font(font_name: &str) -> (Option<bool>, Option<bool>) {
+    let st = core_infer_style(font_name);
+    (st.bold, st.italic)
+}
+
+#[pymodule]
+fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("SelectorError", py.get_type::<SelectorError>())?;
+    m.add("SelectorParseError", py.get_type::<SelectorParseError>())?;
+    m.add(
+        "UnsupportedRegexFeatureError",
+        py.get_type::<UnsupportedRegexFeatureError>(),
+    )?;
+    m.add("InvalidRegexError", py.get_type::<InvalidRegexError>())?;
+    m.add("InvalidBooleanError", py.get_type::<InvalidBooleanError>())?;
+    m.add(
+        "InvalidArgumentError",
+        py.get_type::<InvalidArgumentError>(),
+    )?;
+    m.add("InvalidColorError", py.get_type::<InvalidColorError>())?;
+    m.add("InvalidBBoxError", py.get_type::<InvalidBBoxError>())?;
+    m.add_class::<PySelector>()?;
+    m.add_class::<PyPage>()?;
+    m.add_class::<PyRegion>()?;
+    m.add_function(wrap_pyfunction!(parse_json, m)?)?;
+    m.add_function(wrap_pyfunction!(referenced_fields, m)?)?;
+    m.add_function(wrap_pyfunction!(select_indices, m)?)?;
+    m.add_function(wrap_pyfunction!(ocr_score, m)?)?;
+    m.add_function(wrap_pyfunction!(infer_style_from_font, m)?)?;
+    Ok(())
+}

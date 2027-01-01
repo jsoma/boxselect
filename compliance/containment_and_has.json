@@ -1,0 +1,160 @@
+{
+  "suite": "containment_and_has",
+  "cases": [
+    {
+      "name": "gt_containment_any_depth_through_intervening_cell",
+      "page_bbox": [0, 0, 300, 120],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 200, 100], "attrs": {"tag": "table"}},
+        {"kind": "rect", "bbox": [20, 20, 90, 50], "attrs": {"tag": "cell"}},
+        {"kind": "text", "bbox": [30, 28, 70, 42], "text": "42"}
+      ],
+      "query": "rect[tag=\"table\"] > text",
+      "expected_indices": [2]
+    },
+    {
+      "name": "bare_space_between_selectors_raises_parse_error_advising_gt",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [],
+      "query": "rect text",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "bare_space_before_pseudo_raises_parse_error",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [],
+      "query": "rect :bold",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "spaces_inside_brackets_and_around_gt_are_formatting",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 60]},
+        {"kind": "text", "bbox": [10, 10, 60, 22], "text": "Big", "size": 16},
+        {"kind": "text", "bbox": [10, 30, 60, 42], "text": "Small", "size": 10}
+      ],
+      "query": "rect > text[size > 12]",
+      "expected_indices": [1]
+    },
+    {
+      "name": "cell_boundary_half_open_center_left_vs_right_cell",
+      "page_bbox": [0, 0, 220, 80],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 60], "attrs": {"cell": "left"}},
+        {"kind": "rect", "bbox": [100, 0, 200, 60], "attrs": {"cell": "right"}},
+        {"kind": "text", "bbox": [90, 20, 110, 32], "text": "BoundaryCenter100"},
+        {"kind": "text", "bbox": [-1, 20, 40, 32], "text": "Protrude1px"}
+      ],
+      "query": "rect[cell=\"left\"] > text",
+      "expected_indices": [3]
+    },
+    {
+      "name": "cell_boundary_half_open_center_right_cell_claims_100",
+      "page_bbox": [0, 0, 220, 80],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 60], "attrs": {"cell": "left"}},
+        {"kind": "rect", "bbox": [100, 0, 200, 60], "attrs": {"cell": "right"}},
+        {"kind": "text", "bbox": [90, 20, 110, 32], "text": "BoundaryCenter100"},
+        {"kind": "text", "bbox": [-1, 20, 40, 32], "text": "Protrude1px"}
+      ],
+      "query": "rect[cell=\"right\"] > text",
+      "expected_indices": [2]
+    },
+    {
+      "name": "nested_gt_intersects_scopes_and_excludes_outside_outer",
+      "page_bbox": [0, 0, 160, 80],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 60], "attrs": {"id": "A"}},
+        {"kind": "rect", "bbox": [70, 0, 120, 60], "attrs": {"id": "B"}},
+        {"kind": "text", "bbox": [75, 20, 95, 32], "text": "InsideBoth"},
+        {"kind": "text", "bbox": [102, 20, 118, 32], "text": "OnlyInB"}
+      ],
+      "query": "rect[id=\"A\"] > rect[id=\"B\"] > text",
+      "expected_indices": [2]
+    },
+    {
+      "name": "equal_sized_rects_never_cycle_back_to_ancestor",
+      "page_bbox": [0, 0, 120, 80],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 90, 50], "attrs": {"id": "r1"}},
+        {"kind": "rect", "bbox": [10, 10, 90, 50], "attrs": {"id": "r2"}}
+      ],
+      "query": "rect[id=\"r1\"] > rect > rect",
+      "expected_indices": []
+    },
+    {
+      "name": "two_side_by_side_receipts_scoped_below_no_cross_leak",
+      "page_bbox": [0, 0, 400, 160],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 180, 140], "attrs": {"id": "r1"}},
+        {"kind": "text", "bbox": [20, 30, 70, 42], "text": "Total"},
+        {"kind": "text", "bbox": [20, 60, 70, 72], "text": "$10"},
+        {"kind": "rect", "bbox": [210, 10, 380, 140], "attrs": {"id": "r2"}},
+        {"kind": "text", "bbox": [220, 80, 270, 92], "text": "Total"},
+        {"kind": "text", "bbox": [220, 50, 270, 62], "text": "AboveTotalInR2"},
+        {"kind": "text", "bbox": [220, 110, 270, 122], "text": "$20"}
+      ],
+      "query": "rect > text:below(text:contains(\"Total\"))",
+      "expected_indices": [2, 6]
+    },
+    {
+      "name": "has_requires_explicit_leading_gt",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [],
+      "query": "rect:has(text:contains(\"Total\"))",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "has_two_receipts_isolation_26941",
+      "page_bbox": [0, 0, 400, 160],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 180, 140], "attrs": {"id": "r1"}},
+        {"kind": "text", "bbox": [20, 30, 70, 42], "text": "Total", "bold": false},
+        {"kind": "rect", "bbox": [210, 10, 380, 140], "attrs": {"id": "r2"}},
+        {"kind": "text", "bbox": [220, 30, 270, 42], "text": "$99", "bold": true}
+      ],
+      "query": "rect:has(> text:contains(\"Total\")) > text:bold",
+      "expected_indices": []
+    },
+    {
+      "name": "not_has_finds_empty_checkbox_or_blank_cell",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 50, 50], "attrs": {"id": "filled"}},
+        {"kind": "text", "bbox": [15, 20, 45, 32], "text": "X"},
+        {"kind": "rect", "bbox": [70, 10, 110, 50], "attrs": {"id": "blank"}}
+      ],
+      "query": "rect:not(:has(> text))",
+      "expected_indices": [2]
+    },
+    {
+      "name": "innermost_concentric_boxes_and_two_receipts_26989_26991",
+      "page_bbox": [0, 0, 400, 200],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 400, 200], "attrs": {"id": "page_border"}},
+        {"kind": "rect", "bbox": [10, 10, 110, 110], "attrs": {"id": "t1_concentric_100x100"}},
+        {"kind": "rect", "bbox": [50, 50, 70, 70], "attrs": {"id": "c1_concentric_20x20"}},
+        {"kind": "text", "bbox": [52, 54, 68, 66], "text": "Total"},
+        {"kind": "rect", "bbox": [200, 10, 350, 120], "attrs": {"id": "t2"}},
+        {"kind": "rect", "bbox": [210, 20, 290, 60], "attrs": {"id": "c2_larger_cell"}},
+        {"kind": "text", "bbox": [220, 30, 260, 42], "text": "Total"}
+      ],
+      "query": "rect:has(> text:contains(\"Total\")):innermost",
+      "expected_indices": [2, 5]
+    },
+    {
+      "name": "outermost_returns_both_side_by_side_tables_and_equal_peers_26993",
+      "page_bbox": [0, 0, 400, 200],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 150, 120], "attrs": {"id": "t1"}},
+        {"kind": "rect", "bbox": [20, 20, 80, 50], "attrs": {"id": "t1_cell"}},
+        {"kind": "rect", "bbox": [200, 10, 350, 120], "attrs": {"id": "t2"}},
+        {"kind": "rect", "bbox": [200, 10, 350, 120], "attrs": {"id": "t2_dup_equal"}},
+        {"kind": "rect", "bbox": [210, 20, 280, 50], "attrs": {"id": "t2_cell"}}
+      ],
+      "query": "rect:outermost",
+      "expected_indices": [0, 2, 3]
+    }
+  ]
+}

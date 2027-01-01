@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/boxselect", "crates/boxselect-py", "crates/boxselect-wasm"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+homepage = "https://jsoma.github.io/boxselect/"
+repository = "https://github.com/jsoma/boxselect"
+authors = ["Jonathan Soma"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

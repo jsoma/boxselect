@@ -1,0 +1,158 @@
+{
+  "suite": "fuzzy_ocr",
+  "cases": [
+    {
+      "name": "ocr_matches_chicago_ill_tutorial",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 120, 22], "text": "Chicago, II.."},
+        {"kind": "text", "bbox": [10, 30, 120, 42], "text": "Raleigh, NC"}
+      ],
+      "query": "text:ocr(\"Chicago, Ill.\")",
+      "expected_indices": [0]
+    },
+    {
+      "name": "ocr_score_ordered_total_beats_t0tal_even_when_second_27019",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 22], "text": "T0tal"},
+        {"kind": "text", "bbox": [10, 30, 80, 42], "text": "Total"},
+        {"kind": "text", "bbox": [10, 50, 80, 62], "text": "Subtotal"}
+      ],
+      "query": "text:ocr(\"Total\")",
+      "expected_indices": [1, 0]
+    },
+    {
+      "name": "ocr_scoped_container_global_ranking_27096",
+      "page_bbox": [0, 0, 400, 120],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 60]},
+        {"kind": "text", "bbox": [10, 20, 70, 32], "text": "T0tal"},
+        {"kind": "rect", "bbox": [150, 0, 250, 60]},
+        {"kind": "text", "bbox": [160, 20, 220, 32], "text": "Total"}
+      ],
+      "query": "rect > text:ocr(\"Total\")",
+      "expected_indices": [3, 1]
+    },
+    {
+      "name": "ocr_rejects_subtotal_and_matches_grand_t0tal",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 120, 22], "text": "Subtotal: $42.00"},
+        {"kind": "text", "bbox": [10, 30, 120, 42], "text": "Grand T0tal"},
+        {"kind": "text", "bbox": [10, 50, 120, 62], "text": "(T0tal) $42"}
+      ],
+      "query": "text:ocr(\"Total\")",
+      "expected_indices": [1, 2]
+    },
+    {
+      "name": "ocr_sliding_window_inside_longer_line_with_explicit_threshold",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 300, 22], "text": "County Health Rev1ewer Approval Form 2026"},
+        {"kind": "text", "bbox": [10, 30, 300, 42], "text": "Unrelated Footer Notice"}
+      ],
+      "query": "text:ocr(\"Reviewer\", 0.85)",
+      "expected_indices": [0]
+    },
+    {
+      "name": "ocr_preserves_unicode_and_devanagari_marks_27050_27054",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 22], "text": "\u5408\u8a08"},
+        {"kind": "text", "bbox": [10, 30, 80, 42], "text": "\u7a0e\u984d123"},
+        {"kind": "text", "bbox": [10, 50, 80, 62], "text": "\u0915\u0941\u0932"},
+        {"kind": "text", "bbox": [10, 70, 80, 82], "text": "\u0915\u0932"},
+        {"kind": "text", "bbox": [10, 90, 80, 102], "text": "\u0915\u0932\u093e"}
+      ],
+      "query": "text:ocr(\"\u5408\u8a08\"), text:ocr(\"\u0915\u0941\u0932\")",
+      "expected_indices": [0, 2]
+    },
+    {
+      "name": "ocr_exact_accent_beats_folded_27054",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 40, 22], "text": "si"},
+        {"kind": "text", "bbox": [10, 30, 40, 42], "text": "s\u00ed"}
+      ],
+      "query": "text:ocr(\"s\u00ed\"):first",
+      "expected_indices": [1]
+    },
+    {
+      "name": "ocr_sign_guard_punct_fullwidth_spaced_unicode_garbled_27096_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 22], "text": "-42"},
+        {"kind": "text", "bbox": [10, 20, 50, 32], "text": "-42;"},
+        {"kind": "text", "bbox": [10, 30, 50, 42], "text": "(42)."},
+        {"kind": "text", "bbox": [10, 40, 50, 52], "text": "\uff0d\uff14\uff12"},
+        {"kind": "text", "bbox": [10, 50, 50, 62], "text": "- 42"},
+        {"kind": "text", "bbox": [10, 60, 50, 72], "text": "( 42 )"},
+        {"kind": "text", "bbox": [10, 70, 50, 82], "text": "42,"}
+      ],
+      "query": "text:ocr(\"42\")",
+      "expected_indices": [6]
+    },
+    {
+      "name": "ocr_numbers_trailing_punct_commas_and_checkbox_glyphs_27104",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 22], "text": "2024."},
+        {"kind": "text", "bbox": [10, 20, 50, 32], "text": "1000"},
+        {"kind": "text", "bbox": [10, 30, 50, 42], "text": "\u2610Yes"},
+        {"kind": "text", "bbox": [10, 40, 50, 52], "text": "Yes\u2713"}
+      ],
+      "query": "text:ocr(\"2024\"), text:ocr(\"1,000\"), text:ocr(\"Yes\")",
+      "expected_indices": [0, 1, 2, 3]
+    },
+    {
+      "name": "ocr_digit_guard_rejects_4042_2023_neg2O24_keeps_2O24",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 22], "text": "4042"},
+        {"kind": "text", "bbox": [10, 30, 50, 42], "text": "2023"},
+        {"kind": "text", "bbox": [10, 40, 50, 52], "text": "-2O24"},
+        {"kind": "text", "bbox": [10, 50, 50, 62], "text": "2O24"}
+      ],
+      "query": "text:ocr(\"2024\")",
+      "expected_indices": [3]
+    },
+    {
+      "name": "ocr_digits_only_query_requires_digit_in_window_27104_27107",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 22], "text": "IS"},
+        {"kind": "text", "bbox": [10, 20, 50, 32], "text": "IS 88"},
+        {"kind": "text", "bbox": [10, 30, 50, 42], "text": "1S"},
+        {"kind": "text", "bbox": [10, 40, 50, 52], "text": "Ann"}
+      ],
+      "query": "text:ocr(\"15\"), text:ocr(\"Am\")",
+      "expected_indices": [2]
+    },
+    {
+      "name": "ocr_currency_before_sign_spaced_and_decimal_commas_27129_27130",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 22], "text": "$-42"},
+        {"kind": "text", "bbox": [10, 20, 80, 32], "text": "\u20ac\u221242"},
+        {"kind": "text", "bbox": [10, 30, 80, 42], "text": "Balance ($ 42)"},
+        {"kind": "text", "bbox": [10, 40, 80, 52], "text": "Balance -$ 42"},
+        {"kind": "text", "bbox": [10, 50, 80, 62], "text": "(\u20ac 42)"},
+        {"kind": "text", "bbox": [10, 60, 80, 72], "text": ".42"},
+        {"kind": "text", "bbox": [10, 70, 80, 82], "text": "42."},
+        {"kind": "text", "bbox": [10, 80, 80, 92], "text": "1,50"},
+        {"kind": "text", "bbox": [10, 90, 80, 102], "text": "12,34"},
+        {"kind": "text", "bbox": [10, 100, 80, 112], "text": "-2Q24"}
+      ],
+      "query": "text:ocr(\"42\"), text:ocr(\"150\"), text:ocr(\"1234\"), text:ocr(\"2024\")",
+      "expected_indices": [6]
+    },
+    {
+      "name": "closest_retired_from_standalone_core",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:closest(\"Total\")",
+      "expected_error": "parse_error"
+    }
+  ]
+}

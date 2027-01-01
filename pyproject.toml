@@ -1,0 +1,40 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "boxselect"
+version = "0.1.0"
+description = "Provider-agnostic 2D document selector and directional region engine (Rust core with Python and WASM bindings)."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Jonathan Soma" }]
+requires-python = ">=3.10"
+keywords = ["pdf", "selector", "ocr", "document-layout", "rust", "wasm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Text Processing",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://jsoma.github.io/boxselect/"
+Documentation = "https://jsoma.github.io/boxselect/"
+Repository = "https://github.com/jsoma/boxselect"
+Issues = "https://github.com/jsoma/boxselect/issues"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "maturin>=1.7,<2.0"]
+
+[tool.maturin]
+manifest-path = "crates/boxselect-py/Cargo.toml"
+module-name = "boxselect._core"
+python-source = "python"

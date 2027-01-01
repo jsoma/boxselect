@@ -1,0 +1,30 @@
+[
+  {
+    "id": "tenement-inspection",
+    "label": "tenement-inspection.pdf (p1)",
+    "subtitle": "Tenement Housing Inspection (INS-J4C0BR115) - boxed red ID, summary band, 2pt rule & Total row",
+    "url": "samples/tenement-inspection.json",
+    "elementCount": 88
+  },
+  {
+    "id": "types-of-type",
+    "label": "types-of-type.pdf (p1)",
+    "subtitle": "Typography showcase \u2014 bold, italic, highlight rects & :overlaps(rect)",
+    "url": "samples/types-of-type.json",
+    "elementCount": 16
+  },
+  {
+    "id": "m27",
+    "label": "m27.pdf (p1)",
+    "subtitle": "Oklahoma ABLE Commission \u2014 275 elements, table boxes, headers & slicing",
+    "url": "samples/m27.json",
+    "elementCount": 275
+  },
+  {
+    "id": "24480polcompleted",
+    "label": "24480polcompleted.pdf (p5)",
+    "subtitle": "Police dispatch log \u2014 471 text elements, dense columnar layout",
+    "url": "samples/24480polcompleted.json",
+    "elementCount": 471
+  }
+]

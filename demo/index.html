@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>boxselect — Live WASM PDF Selector Playground</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- LEFT PANE: Selector Editor, Presets, Band Mode, Matches -->
+    <aside class="sidebar">
+      <header class="brand-header">
+        <div class="brand-row">
+          <h1>boxselect</h1>
+          <span id="wasm-status" class="pill pill-loading">Loading WASM…</span>
+        </div>
+        <p class="brand-sub">Spatial &amp; typographic PDF selectors running 100% in-browser via Rust/WASM.</p>
+      </header>
+
+      <section class="panel">
+        <label class="section-label" for="doc-select">Document</label>
+        <select id="doc-select" class="input-select"></select>
+        <div id="doc-meta" class="doc-meta"></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <label class="section-label" for="selector-input">Selector</label>
+          <div class="inline-metrics">
+            <span id="match-count" class="metric-badge">0 matched</span>
+            <span id="eval-time" class="metric-time">0.00 ms</span>
+          </div>
+        </div>
+        <textarea
+          id="selector-input"
+          class="selector-textarea"
+          rows="3"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder='e.g. text[bold=true], rect:has(> text), text:ocr("Vio1ation")'
+        ></textarea>
+
+        <div id="error-banner" class="error-banner hidden" role="alert">
+          <span id="error-code" class="error-code"></span>
+          <span id="error-msg" class="error-msg"></span>
+        </div>
+
+        <div class="fields-row">
+          <span class="fields-label">referencedFields():</span>
+          <div id="ref-fields" class="fields-pills"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <span class="section-label">Presets</span>
+          <span class="hint">click to run</span>
+        </div>
+        <div id="presets-list" class="presets-grid"></div>
+      </section>
+
+      <section class="panel band-panel">
+        <div class="section-header-row">
+          <label class="toggle-label">
+            <input type="checkbox" id="band-enabled" />
+            <span class="section-label" style="margin:0;">Region crop mode</span>
+          </label>
+          <span id="band-bbox-badge" class="band-bbox-badge hidden"></span>
+        </div>
+
+        <div id="band-controls" class="band-controls hidden">
+          <p class="band-hint">Uses the selector above as the Region anchor, draws the crop box, and selects elements inside it.</p>
+          <div class="band-grid">
+            <label>
+              Direction
+              <select id="band-dir" class="input-sm">
+                <option value="below">below</option>
+                <option value="above">above</option>
+                <option value="right">right</option>
+                <option value="left">left</option>
+              </select>
+            </label>
+            <label>
+              Overlap
+              <select id="band-overlap" class="input-sm">
+                <option value="center">center</option>
+                <option value="partial">partial</option>
+                <option value="full">full</option>
+              </select>
+            </label>
+            <label>
+              Cross size
+              <select id="band-cross" class="input-sm">
+                <option value="full">full</option>
+                <option value="element">element</option>
+              </select>
+            </label>
+            <label>
+              Size cap (pt)
+              <input id="band-size" type="number" step="10" min="0" placeholder="auto" class="input-sm" />
+            </label>
+          </div>
+          <div class="band-row">
+            <label class="full-w">
+              Until selector (optional)
+              <input id="band-until" type="text" spellcheck="false" placeholder="e.g. line or text:contains(...)" class="input-sm mono" />
+            </label>
+          </div>
+          <div class="band-row">
+            <label class="full-w">
+              Inner selector inside Region
+              <input id="band-inner" type="text" spellcheck="false" value="text" class="input-sm mono" />
+            </label>
+          </div>
+          <div class="band-grid-4">
+            <label>Offset <input id="band-offset" type="number" step="1" value="0" class="input-sm" /></label>
+            <label>Exp top <input id="band-exp-top" type="number" step="2" value="0" class="input-sm" /></label>
+            <label>Exp right <input id="band-exp-right" type="number" step="5" value="0" class="input-sm" /></label>
+            <label>Exp bottom <input id="band-exp-bottom" type="number" step="2" value="0" class="input-sm" /></label>
+          </div>
+          <div class="band-checks">
+            <label><input type="checkbox" id="band-inc-src" /> includeSource</label>
+            <label><input type="checkbox" id="band-inc-end" checked /> includeEndpoint</label>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel matches-panel">
+        <div class="section-header-row">
+          <span class="section-label">Matched elements</span>
+          <span id="matches-summary" class="hint">hover or click to locate</span>
+        </div>
+        <div id="matches-list" class="matches-list"></div>
+      </section>
+    </aside>
+
+    <!-- RIGHT PANE: PDF Viewport + Interactive SVG Overlay + Inspector -->
+    <main class="stage-column">
+      <div class="stage-toolbar">
+        <div class="toolbar-group">
+          <label class="toolbar-check">
+            <input type="checkbox" id="toggle-all-boxes" checked />
+            Show all boxes
+          </label>
+          <label class="toolbar-check">
+            <input type="checkbox" id="toggle-indices" />
+            Match indices
+          </label>
+        </div>
+        <div class="toolbar-group">
+          <span class="legend-item"><i class="swatch swatch-match"></i>Matched</span>
+          <span class="legend-item"><i class="swatch swatch-band"></i>Region</span>
+          <span class="legend-item"><i class="swatch swatch-text"></i>text</span>
+          <span class="legend-item"><i class="swatch swatch-rect"></i>rect</span>
+          <span class="legend-item"><i class="swatch swatch-line"></i>line</span>
+        </div>
+        <div class="toolbar-group">
+          <label class="zoom-label" for="zoom-select">Zoom</label>
+          <select id="zoom-select" class="input-sm">
+            <option value="fit" selected>Fit</option>
+            <option value="1">100%</option>
+            <option value="1.35">135%</option>
+            <option value="1.75">175%</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="viewport" class="viewport">
+        <div id="page-frame" class="page-frame">
+          <img id="pdf-img" alt="Rendered PDF page" draggable="false" />
+          <svg id="pdf-svg" class="pdf-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <footer id="inspector" class="inspector">
+        <div id="inspector-empty" class="inspector-empty">
+          Hover or click any box on the PDF to inspect its exact <code>boxselect</code> fields (<code>kind</code>, <code>bbox</code>, <code>font</code>, <code>size</code>, <code>color</code>, <code>attrs</code>).
+        </div>
+        <div id="inspector-content" class="inspector-content hidden">
+          <div class="inspector-top">
+            <div class="inspector-id">
+              <span id="insp-idx" class="insp-idx"></span>
+              <span id="insp-kind" class="insp-kind"></span>
+              <span id="insp-text" class="insp-text"></span>
+            </div>
+            <div class="inspector-actions">
+              <button id="insp-use-text" class="btn-mini" type="button">Select text</button>
+              <button id="insp-band-below" class="btn-mini" type="button">Region below</button>
+              <button id="insp-unpin" class="btn-mini hidden" type="button">Unpin</button>
+            </div>
+          </div>
+          <div id="insp-grid" class="inspector-grid"></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

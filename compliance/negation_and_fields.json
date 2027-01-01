@@ -1,0 +1,114 @@
+{
+  "suite": "negation_and_fields",
+  "cases": [
+    {
+      "name": "bare_boolean_attr_bold_means_true_27347_27363",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Bold", "bold": true},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "Regular", "bold": false},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "OcrUnknown"}
+      ],
+      "query": "text[bold]",
+      "expected_indices": [0]
+    },
+    {
+      "name": "bare_custom_boolean_attr_means_true_and_zero_linewidth_present_27348_27356",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 20, 20], "filled": false, "stroked": true, "linewidth": 0, "attrs": {"approved": true}},
+        {"kind": "rect", "bbox": [30, 0, 50, 20], "filled": false, "stroked": false, "linewidth": 2, "attrs": {"approved": false}},
+        {"kind": "rect", "bbox": [60, 0, 80, 20], "filled": true}
+      ],
+      "query": "rect[approved], rect[filled], rect[linewidth][stroked]",
+      "expected_indices": [0, 2]
+    },
+    {
+      "name": "not_exists_attr_bold_matches_only_unknown",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Bold", "bold": true},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "Regular", "bold": false},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "OcrUnknown"}
+      ],
+      "query": "text[!bold]",
+      "expected_indices": [2]
+    },
+    {
+      "name": "tristate_attr_bold_false_requires_known_false",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Bold", "bold": true},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "Regular", "bold": false},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "OcrUnknown"}
+      ],
+      "query": "text[bold=false]",
+      "expected_indices": [1]
+    },
+    {
+      "name": "generic_not_is_set_complement_including_unknown",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Bold", "bold": true},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "Regular", "bold": false},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "OcrUnknown"}
+      ],
+      "query": "text:not(:bold)",
+      "expected_indices": [1, 2]
+    },
+    {
+      "name": "not_first_scopes_to_enclosing_element_type_pool_27104",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 100]},
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "a"},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "b"}
+      ],
+      "query": "text:not(:first)",
+      "expected_indices": [2]
+    },
+    {
+      "name": "retired_not_bold_raises_parse_error",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:not-bold",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "referenced_fields_walks_branches_has_negation_and_nested_refs",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "rect:has(> text:highlighted) > text:underlined:below(text:contains(\"Summary\"):bold), text:not(:italic)",
+      "expected_referenced_fields": ["bbox", "bold", "highlight", "italic", "text", "underline"],
+      "expected_indices": []
+    },
+    {
+      "name": "unsupported_regex_lookahead_distinct_from_syntax_error",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:regex(\"^(?=A)A\")",
+      "expected_error": "unsupported_regex_feature"
+    },
+    {
+      "name": "unsupported_regex_backreference_distinct_from_syntax_error",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:regex(\"(a)\\\\1\")",
+      "expected_error": "unsupported_regex_feature"
+    },
+    {
+      "name": "unsupported_regex_named_python_backreference_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:regex(\"(?P<w>A)(?P=w)\")",
+      "expected_error": "unsupported_regex_feature"
+    },
+    {
+      "name": "malformed_regex_is_invalid_regex_not_unsupported",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:regex(\"[unclosed\")",
+      "expected_error": "invalid_regex"
+    }
+  ]
+}

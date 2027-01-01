@@ -1,0 +1,1871 @@
+{
+  "id": "tenement-inspection",
+  "label": "tenement-inspection.pdf (p1)",
+  "subtitle": "Tenement Housing Inspection (INS-J4C0BR115) - boxed red ID, summary band, 2pt rule & Total row",
+  "width": 612.0,
+  "height": 792.0,
+  "image": "samples/tenement-inspection.png",
+  "defaultQuery": "rect > text[color~=red]",
+  "presets": [
+    {
+      "label": "Box with red ID",
+      "query": "rect:has(> text[color~=red])"
+    },
+    {
+      "label": "Red ID inside box",
+      "query": "rect > text[color~=red]"
+    },
+    {
+      "label": "OCR typo match",
+      "query": "text:ocr(\"New Y0rk, N.Y.\")"
+    },
+    {
+      "label": "OCR on ID",
+      "query": "text:ocr(\"INS-JACOBRIIS\")"
+    },
+    {
+      "label": "Largest font",
+      "query": "text[size=max()]"
+    },
+    {
+      "label": "Total cell",
+      "query": "rect:has(> text:contains(\"Total\")):innermost"
+    },
+    {
+      "label": "Thick rule",
+      "query": "line[linewidth=2]"
+    }
+  ],
+  "elements": [
+    {
+      "kind": "text",
+      "bbox": [
+        381.0,
+        36.06,
+        523.68,
+        44.56
+      ],
+      "text": "Tenement Housing Inspection Bureau",
+      "font": "Helvetica",
+      "size": 8.5,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        381.0,
+        49.57,
+        452.27,
+        59.07
+      ],
+      "text": "INS-J4C0BR115",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.86,
+        0.14,
+        0.14
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        74.07,
+        94.45,
+        84.07
+      ],
+      "text": "Property:",
+      "font": "Helvetica-Bold",
+      "size": 10.0,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        98.5,
+        74.07,
+        230.78,
+        84.07
+      ],
+      "text": "Mulberry Bend Tenement #47",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        239.0,
+        74.07,
+        307.35,
+        84.07
+      ],
+      "text": "New York, N.Y.",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.45,
+        0.45,
+        0.45
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        94.07,
+        75.0,
+        104.07
+      ],
+      "text": "Date:",
+      "font": "Helvetica-Bold",
+      "size": 10.0,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        79.0,
+        94.07,
+        139.59,
+        104.07
+      ],
+      "text": "May 14, 1890",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        114.07,
+        127.22,
+        124.07
+      ],
+      "text": "Violation Count:",
+      "font": "Helvetica-Bold",
+      "size": 10.0,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        131.5,
+        114.07,
+        137.06,
+        124.07
+      ],
+      "text": "6",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        139.07,
+        98.9,
+        149.07
+      ],
+      "text": "Summary:",
+      "font": "Helvetica-Bold",
+      "size": 10.0,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        159.07,
+        397.91,
+        169.07
+      ],
+      "text": "Rear courtyard shafts measure less than thirty inches across, admitting neither",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        175.07,
+        371.79,
+        185.07
+      ],
+      "text": "direct sunlight nor steady air into twelve interior sleeping rooms. Wooden",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        191.07,
+        366.83,
+        201.07
+      ],
+      "text": "stair treads on the third and fourth landings are splintered and unlit after",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        207.07,
+        386.25,
+        217.07
+      ],
+      "text": "dusk. Basement cistern overflow has pooled across the main cellar passage",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        223.07,
+        321.22,
+        233.07
+      ],
+      "text": "since April; landlord notified twice without documented repair.",
+      "font": "Helvetica",
+      "size": 10.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        276.09,
+        114.52,
+        289.59
+      ],
+      "text": "Violations",
+      "font": "Helvetica-Bold",
+      "size": 13.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        306.07,
+        79.75,
+        315.57
+      ],
+      "text": "Code",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        306.07,
+        166.26,
+        315.57
+      ],
+      "text": "Description",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        306.07,
+        438.96,
+        315.57
+      ],
+      "text": "Severity",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        480.0,
+        306.07,
+        517.48,
+        315.57
+      ],
+      "text": "Repeat?",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        328.06,
+        86.67,
+        337.26
+      ],
+      "text": "TH-104",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        328.06,
+        338.45,
+        337.26
+      ],
+      "text": "Interior sleeping rooms lacking exterior window or vent.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        328.06,
+        430.11,
+        337.26
+      ],
+      "text": "Critical",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        350.06,
+        86.67,
+        359.26
+      ],
+      "text": "TH-211",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        350.06,
+        325.69,
+        359.26
+      ],
+      "text": "Unlit stairwell and broken handrail on fourth landing.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        350.06,
+        433.19,
+        359.26
+      ],
+      "text": "Serious",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        372.06,
+        86.67,
+        381.26
+      ],
+      "text": "TH-308",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        372.06,
+        316.49,
+        381.26
+      ],
+      "text": "Standing sewage and damp rot along cellar walls.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        372.06,
+        430.11,
+        381.26
+      ],
+      "text": "Critical",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        394.06,
+        86.67,
+        403.26
+      ],
+      "text": "TH-415",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        394.06,
+        323.65,
+        403.26
+      ],
+      "text": "Fire escape ladder blocked by coal bins and crates.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        394.06,
+        430.11,
+        403.26
+      ],
+      "text": "Critical",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        416.06,
+        86.67,
+        425.26
+      ],
+      "text": "TH-502",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        416.06,
+        330.3,
+        425.26
+      ],
+      "text": "Shared hallway water tap inoperable above floor two.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        416.06,
+        433.19,
+        425.26
+      ],
+      "text": "Serious",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        438.06,
+        86.67,
+        447.26
+      ],
+      "text": "TH-619",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        114.0,
+        438.06,
+        321.07,
+        447.26
+      ],
+      "text": "Roof skylight cracked with active rain leak into hall.",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        402.0,
+        438.06,
+        433.19,
+        447.26
+      ],
+      "text": "Serious",
+      "font": "Helvetica",
+      "size": 9.2,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        56.0,
+        460.07,
+        78.7,
+        469.57
+      ],
+      "text": "Total",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        507.5,
+        460.07,
+        525.99,
+        469.57
+      ],
+      "text": "3 / 6",
+      "font": "Helvetica-Bold",
+      "size": 9.5,
+      "bold": true,
+      "italic": false,
+      "color": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        50.0,
+        524.06,
+        184.29,
+        532.06
+      ],
+      "text": "Tenement Housing Inspection Bureau",
+      "font": "Helvetica",
+      "size": 8.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.45,
+        0.45,
+        0.45
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "text",
+      "bbox": [
+        514.0,
+        524.06,
+        554.92,
+        532.06
+      ],
+      "text": "Page 1 of 1",
+      "font": "Helvetica",
+      "size": 8.0,
+      "bold": false,
+      "italic": false,
+      "color": [
+        0.45,
+        0.45,
+        0.45
+      ],
+      "source": "native",
+      "confidence": 1.0,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        370.0,
+        28.0,
+        560.0,
+        68.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        300.0,
+        108.0,
+        322.0
+      ],
+      "color": [
+        0.95,
+        0.96,
+        0.98
+      ],
+      "stroke_color": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.6,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        300.0,
+        396.0,
+        322.0
+      ],
+      "color": [
+        0.95,
+        0.96,
+        0.98
+      ],
+      "stroke_color": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.6,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        300.0,
+        474.0,
+        322.0
+      ],
+      "color": [
+        0.95,
+        0.96,
+        0.98
+      ],
+      "stroke_color": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.6,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        300.0,
+        560.0,
+        322.0
+      ],
+      "color": [
+        0.95,
+        0.96,
+        0.98
+      ],
+      "stroke_color": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.6,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        322.0,
+        108.0,
+        344.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        322.0,
+        396.0,
+        344.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        322.0,
+        474.0,
+        344.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        322.0,
+        560.0,
+        344.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        329.0,
+        521.0,
+        337.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        344.0,
+        108.0,
+        366.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        344.0,
+        396.0,
+        366.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        344.0,
+        474.0,
+        366.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        344.0,
+        560.0,
+        366.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        351.0,
+        521.0,
+        359.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        366.0,
+        108.0,
+        388.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        366.0,
+        396.0,
+        388.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        366.0,
+        474.0,
+        388.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        366.0,
+        560.0,
+        388.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        373.0,
+        521.0,
+        381.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        388.0,
+        108.0,
+        410.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        388.0,
+        396.0,
+        410.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        388.0,
+        474.0,
+        410.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        388.0,
+        560.0,
+        410.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        395.0,
+        521.0,
+        403.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        410.0,
+        108.0,
+        432.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        410.0,
+        396.0,
+        432.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        410.0,
+        474.0,
+        432.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        410.0,
+        560.0,
+        432.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        417.0,
+        521.0,
+        425.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        432.0,
+        108.0,
+        454.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        432.0,
+        396.0,
+        454.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        432.0,
+        474.0,
+        454.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        432.0,
+        560.0,
+        454.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.55,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        513.0,
+        439.0,
+        521.0,
+        447.0
+      ],
+      "color": null,
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.75,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        50.0,
+        454.0,
+        108.0,
+        476.0
+      ],
+      "color": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "stroke_color": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.65,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        108.0,
+        454.0,
+        396.0,
+        476.0
+      ],
+      "color": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "stroke_color": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.65,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        396.0,
+        454.0,
+        474.0,
+        476.0
+      ],
+      "color": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "stroke_color": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.65,
+      "attrs": {}
+    },
+    {
+      "kind": "rect",
+      "bbox": [
+        474.0,
+        454.0,
+        560.0,
+        476.0
+      ],
+      "color": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "stroke_color": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "filled": true,
+      "stroked": true,
+      "linewidth": 0.65,
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        50.0,
+        258.0,
+        560.0,
+        258.0
+      ],
+      "stroke_color": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 2.0,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        329.0,
+        521.0,
+        337.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        329.0,
+        521.0,
+        337.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        351.0,
+        521.0,
+        359.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        351.0,
+        521.0,
+        359.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        373.0,
+        521.0,
+        381.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    },
+    {
+      "kind": "line",
+      "bbox": [
+        513.0,
+        373.0,
+        521.0,
+        381.0
+      ],
+      "stroke_color": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "filled": false,
+      "stroked": true,
+      "linewidth": 0.9,
+      "source": "line",
+      "attrs": {}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+/target
+/dist
+/build
+/pkg
+*.egg-info
+__pycache__/
+.pytest_cache/
+python/boxselect/*.so
+python/boxselect/*.pyd
+python/boxselect/*.dylib
+.DS_Store

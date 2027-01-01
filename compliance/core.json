@@ -1,0 +1,264 @@
+{
+  "suite": "core",
+  "cases": [
+    {
+      "name": "bold_size_contains",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 50, 120, 66], "text": "Executive Summary", "size": 14, "bold": true},
+        {"kind": "text", "bbox": [10, 80, 120, 92], "text": "Summary details", "size": 10, "bold": true},
+        {"kind": "text", "bbox": [10, 100, 120, 116], "text": "Summary plain", "size": 14, "bold": false}
+      ],
+      "query": "text[size>12]:bold:contains(\"Summary\")",
+      "expected_indices": [0]
+    },
+    {
+      "name": "color_approx_tilde_above",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 20, 100, 40], "color": [240, 12, 12]},
+        {"kind": "rect", "bbox": [10, 50, 100, 70], "color": [0, 0, 255]},
+        {"kind": "text", "bbox": [10, 100, 80, 112], "text": "Total: $50"},
+        {"kind": "rect", "bbox": [10, 130, 100, 150], "color": [255, 0, 0]}
+      ],
+      "query": "rect[color~=\"red\"]:above(text:contains(\"Total\"))",
+      "expected_indices": [0]
+    },
+    {
+      "name": "approx_tilde_numeric_and_text_27189",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 22], "text": "T0tal", "size": 11.2},
+        {"kind": "text", "bbox": [10, 30, 80, 42], "text": "Grand Total", "size": 12.8},
+        {"kind": "text", "bbox": [10, 50, 80, 62], "text": "Subtotal", "size": 12.0},
+        {"kind": "text", "bbox": [10, 70, 80, 82], "text": "Total:", "size": 18.0}
+      ],
+      "query": "text[size~=12][text~=\"Total\"]",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "regex_date_and_box_drawing_comma_or",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 90, 22], "text": "2026-12-31"},
+        {"kind": "text", "bbox": [10, 30, 90, 42], "text": "12/31/2026"},
+        {"kind": "text", "bbox": [10, 50, 90, 62], "text": "\u2500\u2500\u2500"}
+      ],
+      "query": "text:regex(\"[0-9]{4}-[0-9]{2}-[0-9]{2}\"), text:regex(\"[\\u2500-\\u257f]\")",
+      "expected_indices": [0, 2]
+    },
+    {
+      "name": "legacy_pipe_or_is_parse_error_advising_comma",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:bold|text:italic",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "quoted_delimiters_in_values",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 30, 20], "text": "]"},
+        {"kind": "text", "bbox": [40, 10, 60, 20], "text": ")"}
+      ],
+      "query": "text:not(:contains(\")\"))[text=\"]\"]",
+      "expected_indices": [0]
+    },
+    {
+      "name": "empty_attr_value_errors",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[width=]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "misspelled_boolean_errors",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[bold=ture]",
+      "expected_error": "invalid_boolean"
+    },
+    {
+      "name": "case_insensitive_attr_flag_and_regex_flag",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 20], "text": "Invoice #104", "font": "ARIAL-BoldMT"},
+        {"kind": "text", "bbox": [10, 30, 80, 40], "text": "Receipt #205", "font": "Helvetica"}
+      ],
+      "query": "text[font*=\"arial\" i]:regex(\"invoice #[0-9]+\", i)",
+      "expected_indices": [0]
+    },
+    {
+      "name": "or_branch_order_first_occurrence_dedup_27102_27103",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "First"},
+        {"kind": "text", "bbox": [10, 50, 50, 60], "text": "Second"}
+      ],
+      "query": "text:last, text:first, text:last",
+      "expected_indices": [1, 0]
+    },
+    {
+      "name": "negative_nth_stepped_slice_limit_and_strikethrough",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 40, 20], "text": "a", "attrs": {"strike": true}},
+        {"kind": "text", "bbox": [10, 20, 40, 30], "text": "b", "attrs": {"strike": true}},
+        {"kind": "text", "bbox": [10, 30, 40, 40], "text": "c", "attrs": {"strike": true}},
+        {"kind": "text", "bbox": [10, 40, 40, 50], "text": "d", "attrs": {"strike": true}},
+        {"kind": "text", "bbox": [10, 50, 40, 60], "text": "e", "attrs": {"strike": false}}
+      ],
+      "query": "text:strikethrough:slice(0, 4, 2), text:strikethrough:nth(-1)",
+      "expected_indices": [0, 2, 3]
+    },
+    {
+      "name": "limit_truncates_in_input_order",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 40, 20], "text": "a"},
+        {"kind": "text", "bbox": [10, 20, 40, 30], "text": "b"},
+        {"kind": "text", "bbox": [10, 30, 40, 40], "text": "c"}
+      ],
+      "query": "text:limit(2)",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "unquoted_numeric_values_in_text_attr_27104",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "2024"},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "2025"}
+      ],
+      "query": "text[text=2024], text[text*=202]",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "invalid_utf8_hex_color_errors_without_panic_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [{"kind": "text", "bbox": [10, 10, 50, 20], "text": "A", "color": [255, 0, 0]}],
+      "query": "text[color=\"#\u20acabc\"]",
+      "expected_error": "invalid_color"
+    },
+    {
+      "name": "invalid_utf8_hex_in_closest_aggregate_no_panic_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[color=closest(\"#\u20acabc\")]",
+      "expected_error": "invalid_color"
+    },
+    {
+      "name": "color_typo_fails_eagerly_even_on_empty_page_27109",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[color~=\"rde\"]",
+      "expected_error": "invalid_color"
+    },
+    {
+      "name": "impossible_color_contains_op_rejected_27154",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[color*=red]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "impossible_color_gt_op_rejected_27154",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[color>red]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "impossible_numeric_contains_op_rejected_27154",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[size*=1]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "impossible_boolean_approx_op_rejected_27154",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[bold~=true]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "slice_large_step_no_overflow_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 40, 20], "text": "a"},
+        {"kind": "text", "bbox": [10, 20, 40, 30], "text": "b"}
+      ],
+      "query": "text:slice(1, 2, 2147483647)",
+      "expected_indices": [1]
+    },
+    {
+      "name": "zero_arg_pseudo_with_args_rejected_27096_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:first(3)",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "zero_arg_bold_with_args_rejected_27096",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:bold(\"ignored\")",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "zero_arg_innermost_with_args_rejected_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "rect:innermost(text)",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "negated_attr_with_value_rejected_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[!bold=false]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "inverted_operator_typo_rejected_27109",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[size=>12]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "double_aggregate_arith_rejected_27101",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[size=max()-min()]",
+      "expected_error": "parse_error"
+    },
+    {
+      "name": "quoted_number_on_numeric_field_rejected_27109",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text[size=\"12\"]",
+      "expected_error": "invalid_argument"
+    },
+    {
+      "name": "shared_madder_schema_paint_flags_colors_and_source_27279_27291",
+      "page_bbox": [0, 0, 200, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 20, 20], "filled": true, "fill_color": "red", "stroked": true, "stroke_color": "blue"},
+        {"kind": "rect", "bbox": [30, 0, 50, 20], "filled": false, "stroked": true},
+        {"kind": "rect", "bbox": [60, 0, 80, 20], "filled": false, "stroked": false},
+        {"kind": "line", "bbox": [0, 40, 100, 40], "stroked": true, "stroke_color": "black", "source": "curve"},
+        {"kind": "text", "bbox": [0, 50, 60, 62], "text": "Scanned", "bold": true, "source": "ocr"}
+      ],
+      "query": "rect[filled=true][fill_color~=red][stroked=true][stroke_color~=blue], rect[stroked=true][!stroke_color], line[source=curve], text[source=ocr]:bold",
+      "expected_indices": [0, 1, 3, 4]
+    },
+    {
+      "name": "retired_aliases_give_helpful_parse_errors",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:startswith(\"A\")",
+      "expected_error": "parse_error"
+    }
+  ]
+}

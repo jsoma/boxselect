@@ -1,0 +1,167 @@
+{
+  "suite": "spatial",
+  "cases": [
+    {
+      "name": "two_column_below_is_full_width_half_plane",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [40, 50, 140, 62], "text": "Left Header"},
+        {"kind": "text", "bbox": [350, 50, 460, 62], "text": "Right Header"},
+        {"kind": "text", "bbox": [40, 80, 140, 92], "text": "Left Value"},
+        {"kind": "text", "bbox": [350, 80, 460, 92], "text": "Right Value"}
+      ],
+      "query": "text:below(text:contains(\"Left Header\"))",
+      "expected_indices": [2, 3]
+    },
+    {
+      "name": "touching_edges_included_in_below_and_right_of",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Anchor"},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "TouchingBelow"},
+        {"kind": "text", "bbox": [50, 10, 90, 20], "text": "TouchingRight"}
+      ],
+      "query": "text:below(text:contains(\"Anchor\")), text:right-of(text:contains(\"Anchor\"))",
+      "expected_indices": [1, 2]
+    },
+    {
+      "name": "first_match_reference_in_input_order",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 20], "text": "Heading"},
+        {"kind": "text", "bbox": [10, 40, 80, 50], "text": "Between"},
+        {"kind": "text", "bbox": [10, 70, 80, 80], "text": "Heading"},
+        {"kind": "text", "bbox": [10, 100, 80, 110], "text": "AfterSecond"}
+      ],
+      "query": "text:below(text:contains(\"Heading\"))",
+      "expected_indices": [1, 2, 3]
+    },
+    {
+      "name": "reference_with_last_selects_second_heading",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 20], "text": "Heading"},
+        {"kind": "text", "bbox": [10, 40, 80, 50], "text": "Between"},
+        {"kind": "text", "bbox": [10, 70, 80, 80], "text": "Heading"},
+        {"kind": "text", "bbox": [10, 100, 80, 110], "text": "AfterSecond"}
+      ],
+      "query": "text:below(text:contains(\"Heading\"):last)",
+      "expected_indices": [3]
+    },
+    {
+      "name": "empty_reference_yields_empty_result",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 80, 20], "text": "Something"}
+      ],
+      "query": "text:below(text:contains(\"Missing\"))",
+      "expected_indices": []
+    },
+    {
+      "name": "near_explicit_distance_argument_600x800",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [290, 390, 310, 410], "text": "Center"},
+        {"kind": "text", "bbox": [320, 390, 340, 410], "text": "Horiz30pt"},
+        {"kind": "text", "bbox": [290, 430, 310, 450], "text": "Vert40pt"}
+      ],
+      "query": "text:near(text:contains(\"Center\"), 35)",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "near_normalized_rescaled_to_600x800_matches_points",
+      "page_bbox": [0, 0, 600, 800],
+      "normalized_page": [600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [0.4833333333, 0.4875, 0.5166666667, 0.5125], "text": "Center"},
+        {"kind": "text", "bbox": [0.5333333333, 0.4875, 0.5666666667, 0.5125], "text": "Horiz0_05"},
+        {"kind": "text", "bbox": [0.4833333333, 0.5375, 0.5166666667, 0.5625], "text": "Vert0_05"}
+      ],
+      "query": "text:near(text:contains(\"Center\"), 35)",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "near_comma_in_quoted_string_and_selector_list_27013",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 90, 22], "text": "Chicago, Ill."},
+        {"kind": "text", "bbox": [10, 40, 90, 52], "text": "Close"},
+        {"kind": "text", "bbox": [10, 200, 90, 212], "text": "Far"}
+      ],
+      "query": "text:near(text:contains(\"Chicago, Ill.\"), 80)",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "near_with_or_list_and_trailing_distance_27013",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "line", "bbox": [10, 10, 90, 10]},
+        {"kind": "text", "bbox": [10, 30, 90, 42], "text": "NearLine"},
+        {"kind": "text", "bbox": [10, 200, 90, 212], "text": "Far"}
+      ],
+      "query": "text:near(rect, line, 80)",
+      "expected_indices": [1]
+    },
+    {
+      "name": "near_two_trailing_numbers_rejected_27013",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [],
+      "query": "text:near(rect, 80, 90)",
+      "expected_error": "invalid_argument"
+    },
+    {
+      "name": "overlaps_rect_excludes_edge_touch_and_point_27101",
+      "page_bbox": [0, 0, 300, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 100, 40], "attrs": {"id": "hl"}},
+        {"kind": "text", "bbox": [80, 15, 130, 35], "text": "PartialOverlap"},
+        {"kind": "text", "bbox": [100, 15, 150, 35], "text": "EdgeTouchOnly"},
+        {"kind": "text", "bbox": [50, 25, 50, 25], "text": "ZeroAreaPoint"}
+      ],
+      "query": "text:overlaps(rect[id=\"hl\"])",
+      "expected_indices": [1]
+    },
+    {
+      "name": "overlaps_symmetric_reverse_and_self_excluded_27101",
+      "page_bbox": [0, 0, 300, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 100, 40], "attrs": {"id": "hl"}},
+        {"kind": "text", "bbox": [80, 15, 130, 35], "text": "PartialOverlap"}
+      ],
+      "query": "rect:overlaps(text), rect:overlaps(rect)",
+      "expected_indices": [0]
+    },
+    {
+      "name": "overlaps_horizontal_line_segment_crossing_text",
+      "page_bbox": [0, 0, 300, 100],
+      "elements": [
+        {"kind": "text", "bbox": [80, 15, 130, 35], "text": "Struck"},
+        {"kind": "line", "bbox": [70, 25, 140, 25]}
+      ],
+      "query": "text:overlaps(line)",
+      "expected_indices": [0]
+    },
+    {
+      "name": "within_and_encloses_asymmetric_full_box_containment",
+      "page_bbox": [0, 0, 300, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [10, 10, 100, 50], "attrs": {"id": "cell"}},
+        {"kind": "text", "bbox": [20, 20, 80, 35], "text": "FullyInside"},
+        {"kind": "text", "bbox": [90, 20, 110, 35], "text": "Overhanging"}
+      ],
+      "query": "text:within(rect[id=\"cell\"])",
+      "expected_indices": [1]
+    },
+    {
+      "name": "encloses_returns_containers_fully_holding_target",
+      "page_bbox": [0, 0, 300, 100],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 200, 100], "attrs": {"id": "outer"}},
+        {"kind": "rect", "bbox": [10, 10, 100, 50], "attrs": {"id": "inner"}},
+        {"kind": "text", "bbox": [20, 20, 80, 35], "text": "Total"}
+      ],
+      "query": "rect:encloses(text:contains(\"Total\"))",
+      "expected_indices": [0, 1]
+    }
+  ]
+}

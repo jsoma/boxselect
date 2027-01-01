@@ -1,0 +1,83 @@
+{
+  "suite": "aggregates",
+  "cases": [
+    {
+      "name": "aggregates_follow_left_to_right_clause_order_bold_then_min",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "PlainLeft", "bold": false},
+        {"kind": "text", "bbox": [40, 30, 80, 40], "text": "BoldRight", "bold": true}
+      ],
+      "query": "text:bold[x0=min()]",
+      "expected_indices": [1]
+    },
+    {
+      "name": "aggregates_follow_left_to_right_clause_order_min_then_bold",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "PlainLeft", "bold": false},
+        {"kind": "text", "bbox": [40, 30, 80, 40], "text": "BoldRight", "bold": true}
+      ],
+      "query": "text[x0=min()]:bold",
+      "expected_indices": []
+    },
+    {
+      "name": "aggregate_arithmetic_max_mul",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 100, 10]},
+        {"kind": "rect", "bbox": [0, 20, 95, 30]},
+        {"kind": "rect", "bbox": [0, 40, 50, 50]}
+      ],
+      "query": "rect[width>max()*0.9]",
+      "expected_indices": [0, 1]
+    },
+    {
+      "name": "aggregate_avg_median_mode",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "a", "size": 10},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "b", "size": 10},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "c", "size": 16}
+      ],
+      "query": "text[size=mode()], text[size>avg()]",
+      "expected_indices": [0, 1, 2]
+    },
+    {
+      "name": "aggregate_closest_color",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [10, 10, 50, 20], "text": "Blue", "color": [10, 10, 240]},
+        {"kind": "text", "bbox": [10, 20, 50, 30], "text": "Reddish", "color": [230, 25, 25]},
+        {"kind": "text", "bbox": [10, 30, 50, 40], "text": "Green", "color": [20, 200, 20]}
+      ],
+      "query": "text[color=closest(\"red\")]",
+      "expected_indices": [1]
+    },
+    {
+      "name": "aggregate_per_branch_in_or_and_empty_type_pool",
+      "page_bbox": [0, 0, 600, 800],
+      "elements": [
+        {"kind": "text", "bbox": [20, 10, 60, 20], "text": "LeftText"},
+        {"kind": "text", "bbox": [80, 10, 120, 20], "text": "RightText"},
+        {"kind": "rect", "bbox": [0, 40, 200, 90]},
+        {"kind": "rect", "bbox": [0, 100, 50, 110]}
+      ],
+      "query": "text[x0=min()], rect[area=max()], nonexistent[x0=min()]",
+      "expected_indices": [0, 2]
+    },
+    {
+      "name": "scoped_aggregate_inside_container_gt",
+      "page_bbox": [0, 0, 400, 120],
+      "elements": [
+        {"kind": "rect", "bbox": [0, 0, 180, 100], "attrs": {"id": "left"}},
+        {"kind": "text", "bbox": [10, 10, 60, 22], "text": "LeftBig", "size": 12},
+        {"kind": "text", "bbox": [10, 40, 60, 52], "text": "LeftSmall", "size": 8},
+        {"kind": "rect", "bbox": [200, 0, 380, 100], "attrs": {"id": "right"}},
+        {"kind": "text", "bbox": [210, 10, 260, 22], "text": "RightHuge", "size": 24}
+      ],
+      "query": "rect[id=\"left\"] > text[size=max()]",
+      "expected_indices": [1]
+    }
+  ]
+}

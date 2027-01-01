@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from itertools import groupby
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from boxselect import Page, infer_style_from_font
 
@@ -153,24 +153,33 @@ def page_from_madder(madder_page: Any) -> Page:
     )
 
 
-def _join_words(words: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Join words that read as one phrase, so ``:contains("Violation Count:")`` can match.
+def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Join words into phrases, so ``:contains("Violation Count:")`` can match.
 
-    A new phrase starts where the style changes or the gap is wider than half the text size.
+    Each word comes with its line, or ``None`` for upright words, which share a line when they
+    sit at the same height. A new phrase starts where the line or style changes, or at a gap wider than a
+    third of the text size.
     """
     phrases: List[Dict[str, Any]] = []
-    for word in words:
+    last_line: Any = None
+    for line, word in words:
         last = phrases[-1] if phrases else None
-        if last is not None and all(last[k] == word[k] for k in ("font", "size", "color")):
+        if last is not None and line == last_line:
             (ax0, atop, ax1, abottom), (bx0, btop, bx1, bbottom) = last["bbox"], word["bbox"]
             across = max(bx0 - ax1, ax0 - bx1, 0.0)
             down = max(btop - abottom, atop - bbottom, 0.0)
-            in_line = abs(atop - btop) < 1 or abs(ax0 - bx0) < 1
-            if in_line and across + down <= 0.5 * word["size"]:
+            slack = 0.2 * word["size"]  # words read from a scan wobble a little
+            if (
+                all(last[k] == word[k] for k in ("font", "color"))
+                and abs(last["size"] - word["size"]) <= slack
+                and (line is not None or abs(abottom - bbottom) <= slack)
+                and across + down <= word["size"] / 3
+            ):
                 last["text"] += " " + word["text"]
                 last["bbox"] = [min(ax0, bx0), min(atop, btop), max(ax1, bx1), max(abottom, bbottom)]
                 continue
         phrases.append(word)
+        last_line = line
     return phrases
 
 
@@ -180,11 +189,11 @@ def from_pymupdf(pdf_page: Any) -> Page:
     Boxes use the page as it is displayed, including its rotation.
     """
     turn = pdf_page.rotation_matrix
-    elements: List[Dict[str, Any]] = []
+    words: List[Tuple[Any, Dict[str, Any]]] = []
 
     for block in pdf_page.get_text("rawdict", flags=_TEXT_FLAGS)["blocks"]:
         for line in block.get("lines", ()):
-            words: List[Dict[str, Any]] = []
+            upright = line["dir"][0] > 0.999 and not pdf_page.rotation
             for span in line["spans"]:
                 flags, rgb = span["flags"], span["color"]
                 size, tall = float(span["size"]), span["ascender"] - span["descender"]
@@ -200,20 +209,19 @@ def from_pymupdf(pdf_page: Any) -> Page:
                         # Font boxes can reach into the next row, so keep to the text size.
                         box.y0 = chars[0]["origin"][1] - size * span["ascender"] / tall
                         box.y1 = box.y0 + size
-                    words.append(
-                        {
-                            "kind": "text",
-                            "bbox": list(box * turn),
-                            "text": "".join(c["c"] for c in chars),
-                            "font": span["font"],
-                            "size": size,
-                            "bold": bool(flags & 16 or bold),
-                            "italic": bool(flags & 2 or italic),
-                            "color": tuple((rgb >> shift & 255) / 255 for shift in (16, 8, 0)),
-                            "source": "native",
-                        }
-                    )
-            elements.extend(_join_words(words))
+                    word = {
+                        "kind": "text",
+                        "bbox": list(box * turn),
+                        "text": "".join(c["c"] for c in chars),
+                        "font": span["font"],
+                        "size": size,
+                        "bold": bool(flags & 16 or bold),
+                        "italic": bool(flags & 2 or italic),
+                        "color": tuple((rgb >> shift & 255) / 255 for shift in (16, 8, 0)),
+                        "source": "native",
+                    }
+                    words.append((None if upright else line["bbox"], word))
+    elements = _join_words(words)
 
     for drawing in pdf_page.get_drawings():
         stroke, fill = drawing.get("color"), drawing.get("fill")
@@ -253,22 +261,23 @@ def from_pdfplumber(pdf_page: Any) -> Page:
     def box(obj: Dict[str, Any]) -> List[float]:
         return [float(obj[side]) for side in ("x0", "top", "x1", "bottom")]
 
-    words = []
-    for word in pdf_page.extract_words(extra_attrs=["fontname", "size", "non_stroking_color"]):
+    words: List[Tuple[Any, Dict[str, Any]]] = []
+    styles = ["fontname", "size", "non_stroking_color"]
+    # The usual 3-point gap runs small print together.
+    for i, word in enumerate(pdf_page.extract_words(x_tolerance_ratio=0.15, extra_attrs=styles)):
         bold, italic = infer_style_from_font(word["fontname"])
-        words.append(
-            {
-                "kind": "text",
-                "bbox": box(word),
-                "text": word["text"],
-                "font": word["fontname"],
-                "size": float(word["size"]),
-                "bold": bold,
-                "italic": italic,
-                "color": word["non_stroking_color"],
-                "source": "native",
-            }
-        )
+        element = {
+            "kind": "text",
+            "bbox": box(word),
+            "text": word["text"],
+            "font": word["fontname"],
+            "size": float(word["size"]),
+            "bold": bold,
+            "italic": italic,
+            "color": word["non_stroking_color"],
+            "source": "native",
+        }
+        words.append((None if word["upright"] else i, element))
     elements = _join_words(words)
     for rect in pdf_page.rects:
         elements.append(
@@ -293,7 +302,8 @@ def from_pdfplumber(pdf_page: Any) -> Page:
         )
     return Page(
         elements,
-        width=float(pdf_page.width),
-        height=float(pdf_page.height),
+        # A cropped page keeps its place on the whole page.
+        width=float(pdf_page.bbox[2]),
+        height=float(pdf_page.bbox[3]),
         original=pdf_page,
     )

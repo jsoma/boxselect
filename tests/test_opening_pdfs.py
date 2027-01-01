@@ -75,3 +75,32 @@ def test_readme_queries(reader):
     assert page.find('text:ocr("New Y0rk, N.Y.")').text == "New York, N.Y."
     label = page.find('text:contains("Violation Count:")')
     assert label.right(until="text").find("text").text == "6"
+
+
+def _plumber_page(pdf_page, tmp_path):
+    pdfplumber = pytest.importorskip("pdfplumber")
+    pdf_page.parent.save(tmp_path / "page.pdf")
+    return pdfplumber.open(tmp_path / "page.pdf").pages[0]
+
+
+def test_lines_that_start_together_stay_apart(tmp_path):
+    pdf_page = pymupdf.open().new_page(width=300, height=200)
+    pdf_page.insert_text((30, 50), "Please pay:", fontsize=10)
+    pdf_page.insert_text((30, 60), "Lemon Lane Plants", fontsize=10)
+    for page in (boxselect.from_pymupdf(pdf_page), boxselect.from_pdfplumber(_plumber_page(pdf_page, tmp_path))):
+        assert [m.text for m in page.find_all("text")] == ["Please pay:", "Lemon Lane Plants"]
+
+
+def test_cropped_pdfplumber_pages_keep_their_place(tmp_path):
+    pdf_page = pymupdf.open().new_page(width=300, height=200)
+    pdf_page.insert_text((180, 110), "Total", fontsize=10)
+    pdf_page.insert_text((180, 130), "$61.50", fontsize=10)
+    page = boxselect.from_pdfplumber(_plumber_page(pdf_page, tmp_path).crop((150, 90, 280, 180)))
+    assert page.find('text:contains("Total")').below().find("text").text == "$61.50"
+
+
+def test_small_print_keeps_its_spaces(tmp_path):
+    pdf_page = pymupdf.open().new_page(width=300, height=200)
+    pdf_page.insert_text((30, 50), "must appear on all invoices", fontsize=5)
+    page = boxselect.from_pdfplumber(_plumber_page(pdf_page, tmp_path))
+    assert [m.text for m in page.find_all("text")] == ["must appear on all invoices"]

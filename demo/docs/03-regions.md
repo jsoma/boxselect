@@ -18,9 +18,13 @@ lines_in_summary = summary.find_all("text")
 ```
 
 ```js
-import init, { Page } from "boxselect";
+import { readFileSync } from "node:fs";
+import { initSync, Page } from "boxselect";
 
-await init();
+// In a browser/bundler, use `await init()` instead of `initSync(...)`.
+initSync({
+  module: readFileSync(new URL(import.meta.resolve("boxselect/boxselect_bg.wasm"))),
+});
 const page = Page.fromElements(elements, 612, 792);
 
 const summary = page.find('text:contains("Summary:")')?.below({

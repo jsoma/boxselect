@@ -75,11 +75,11 @@ const page = Page.fromElements(elements, viewport.width, viewport.height);
 use boxselect::{BBox, Element, Page, infer_style_from_font};
 
 let mut el = Element::text(BBox::new(50.0, 80.0, 140.0, 94.0)?, "Summary:");
-let (bold, italic) = infer_style_from_font("Helvetica-Bold");
+let style = infer_style_from_font("Helvetica-Bold");
 el.font = Some("Helvetica-Bold".into());
 el.size = Some(12.0);
-el.bold = bold;
-el.italic = italic;
+el.bold = style.bold;
+el.italic = style.italic;
 
 let page = Page::new(vec![el], Some(612.0), Some(792.0))?;
 ```

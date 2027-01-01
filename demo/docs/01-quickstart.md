@@ -42,10 +42,14 @@ print("Violation count:", count.text)
 ```
 
 ```js
-import init, { Page } from "boxselect";
+import { readFileSync } from "node:fs";
+import { initSync, Page } from "boxselect";
 import doc from "./tenement-inspection.json" with { type: "json" };
 
-await init();
+// In Node.js, load the WASM binary from disk (in a browser/bundler, use: await init()).
+initSync({
+  module: readFileSync(new URL(import.meta.resolve("boxselect/boxselect_bg.wasm"))),
+});
 const page = Page.fromElements(doc.elements, doc.width, doc.height);
 
 // 1. Select the red inspection ID inside a box
@@ -108,8 +112,8 @@ for page in pages:
 import { CompiledSelector } from "boxselect";
 
 const sel = new CompiledSelector('text[size>=12]:regex("Page \\\\d+ of \\\\d+")');
-for (const page of pages) {
-  const indices = page.selectIndices(sel);
+for (const doc of docs) {
+  const indices = sel.selectIndices(doc.elements);
 }
 sel.free();
 ```

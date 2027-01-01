@@ -402,10 +402,12 @@ export function generateCodeSnippet(lang, opts) {
 
   if (lang === "js") {
     const lines = [
-      'import init, { Page } from "boxselect";',
+      'import { readFileSync } from "node:fs";',
+      'import { initSync, Page } from "boxselect";',
       `import doc from "./${docFile}" with { type: "json" };`,
       "",
-      "await init();",
+      "// In a browser/bundler, call `await init()` instead of `initSync(...)`.",
+      'initSync({ module: readFileSync(new URL(import.meta.resolve("boxselect/boxselect_bg.wasm"))) });',
       "const page = Page.fromElements(doc.elements, doc.width, doc.height);",
     ];
     if (!band) {

@@ -32,7 +32,7 @@ jobs:
       - run: pip install maturin pytest
       - run: maturin build --release --out dist/wheels
       - run: python -m pip install dist/wheels/*.whl
-      - run: pytest -q tests/test_compliance.py tests/test_npdf_adapter.py
+      - run: pytest -q tests/test_compliance.py tests/test_adapters.py
 
   wasm:
     runs-on: ubuntu-latest

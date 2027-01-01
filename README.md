@@ -40,9 +40,10 @@ Originally extracted from [Natural PDF](https://github.com/jsoma/natural-pdf).
 ### Python
 
 ```python
-import boxselect
+import boxselect, pymupdf
 
-page = boxselect.Page(elements, width=612, height=792)
+pdf = pymupdf.open("inspection.pdf")
+page = boxselect.from_pymupdf(pdf[0])  # the first page
 
 # red id
 red_id = page.find('text[color~=red]:starts-with("INS-")')
@@ -64,6 +65,21 @@ region = page.find('text:contains("Violations")[size=max()]').below(
     include_endpoint=False,
 )
 bold_items = region.find_all("text:bold")
+```
+
+Using pdfplumber? Open the page with `boxselect.from_pdfplumber(pdf.pages[0])`.
+
+For OCR or anything else, pass in the boxes yourself:
+
+```python
+page = boxselect.Page(
+    [
+        {"kind": "text", "text": "Total", "bbox": [10, 10, 80, 22]},
+        {"kind": "text", "text": "$61.50", "bbox": [90, 10, 140, 22]},
+    ],
+    width=612,
+    height=792,
+)
 ```
 
 ### JavaScript / WebAssembly

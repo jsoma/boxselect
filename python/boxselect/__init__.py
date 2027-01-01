@@ -33,6 +33,8 @@ __all__ = [
     "SelectorError",
     "SelectorParseError",
     "UnsupportedRegexFeatureError",
+    "from_pdfplumber",
+    "from_pymupdf",
     "infer_style_from_font",
     "ocr_score",
     "parse",
@@ -103,6 +105,10 @@ class Match:
         self._scope_overlap = scope_overlap
         self._index: int = index
         self._snapshot: Dict[str, Any] = page._inner.element_dict(index)
+
+    @property
+    def page(self) -> Page:
+        return self._page
 
     @property
     def index(self) -> int:
@@ -267,6 +273,10 @@ class Region:
         self._page = page
 
     @property
+    def page(self) -> Page:
+        return self._page
+
+    @property
     def bbox(self) -> Tuple[float, float, float, float]:
         return self._inner.bbox
 
@@ -338,6 +348,8 @@ class Page:
     Pass explicit ``width`` and ``height`` whenever known; when omitted, bounds are inferred
     from the outermost element edges so open-ended ``.below()`` / ``.right()`` stops at the
     last element rather than the physical page edge.
+
+    ``original`` is the page these elements were read from, when there is one.
     """
 
     def __init__(
@@ -346,8 +358,10 @@ class Page:
         *,
         width: Optional[float] = None,
         height: Optional[float] = None,
+        original: Any = None,
     ) -> None:
         self._inner = _core.Page(elements, width=width, height=height)
+        self.original = original
 
     @property
     def width(self) -> float:
@@ -409,3 +423,6 @@ class Page:
             offset=offset,
         )
         return Region(res, self) if res is not None else None
+
+
+from boxselect.adapters import from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)

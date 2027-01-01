@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from itertools import groupby
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from boxselect import Page, infer_style_from_font
 
 __all__ = [
     "from_madder_page",
+    "from_pdfplumber",
+    "from_pymupdf",
     "page_from_madder",
     "rescale_normalized_bbox",
 ]
+
+# PyMuPDF's raw text defaults, without copying image bytes.
+_TEXT_FLAGS = 1 | 2 | 64 | 128
 
 
 def _infer_element_kind(el: Any) -> str:
@@ -143,4 +149,151 @@ def page_from_madder(madder_page: Any) -> Page:
         elements,
         width=float(w) if w is not None else None,
         height=float(h) if h is not None else None,
+        original=madder_page,
+    )
+
+
+def _join_words(words: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Join words that read as one phrase, so ``:contains("Violation Count:")`` can match.
+
+    A new phrase starts where the style changes or the gap is wider than half the text size.
+    """
+    phrases: List[Dict[str, Any]] = []
+    for word in words:
+        last = phrases[-1] if phrases else None
+        if last is not None and all(last[k] == word[k] for k in ("font", "size", "color")):
+            (ax0, atop, ax1, abottom), (bx0, btop, bx1, bbottom) = last["bbox"], word["bbox"]
+            across = max(bx0 - ax1, ax0 - bx1, 0.0)
+            down = max(btop - abottom, atop - bbottom, 0.0)
+            in_line = abs(atop - btop) < 1 or abs(ax0 - bx0) < 1
+            if in_line and across + down <= 0.5 * word["size"]:
+                last["text"] += " " + word["text"]
+                last["bbox"] = [min(ax0, bx0), min(atop, btop), max(ax1, bx1), max(abottom, bbottom)]
+                continue
+        phrases.append(word)
+    return phrases
+
+
+def from_pymupdf(pdf_page: Any) -> Page:
+    """Read a PyMuPDF page's text, lines and rectangles into a ``boxselect.Page``.
+
+    Boxes use the page as it is displayed, including its rotation.
+    """
+    turn = pdf_page.rotation_matrix
+    elements: List[Dict[str, Any]] = []
+
+    for block in pdf_page.get_text("rawdict", flags=_TEXT_FLAGS)["blocks"]:
+        for line in block.get("lines", ()):
+            words: List[Dict[str, Any]] = []
+            for span in line["spans"]:
+                flags, rgb = span["flags"], span["color"]
+                size, tall = float(span["size"]), span["ascender"] - span["descender"]
+                bold, italic = infer_style_from_font(span["font"])
+                for is_space, group in groupby(span["chars"], key=lambda c: c["c"].isspace()):
+                    if is_space:
+                        continue
+                    chars = list(group)
+                    box = type(pdf_page.rect)(chars[0]["bbox"])
+                    for char in chars[1:]:
+                        box |= char["bbox"]
+                    if line["dir"][0] > 0.999 and tall > 1:
+                        # Font boxes can reach into the next row, so keep to the text size.
+                        box.y0 = chars[0]["origin"][1] - size * span["ascender"] / tall
+                        box.y1 = box.y0 + size
+                    words.append(
+                        {
+                            "kind": "text",
+                            "bbox": list(box * turn),
+                            "text": "".join(c["c"] for c in chars),
+                            "font": span["font"],
+                            "size": size,
+                            "bold": bool(flags & 16 or bold),
+                            "italic": bool(flags & 2 or italic),
+                            "color": tuple((rgb >> shift & 255) / 255 for shift in (16, 8, 0)),
+                            "source": "native",
+                        }
+                    )
+            elements.extend(_join_words(words))
+
+    for drawing in pdf_page.get_drawings():
+        stroke, fill = drawing.get("color"), drawing.get("fill")
+        width = float(drawing.get("width") or 0.0)
+        for item in drawing["items"]:
+            if item[0] == "l":
+                (xa, ya), (xb, yb) = item[1] * turn, item[2] * turn
+                elements.append(
+                    {
+                        "kind": "line",
+                        "bbox": [min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)],
+                        "stroke_color": stroke,
+                        "linewidth": width or 1.0,
+                    }
+                )
+            elif item[0] in ("re", "qu"):
+                rect = item[1] if item[0] == "re" else item[1].rect
+                elements.append(
+                    {
+                        "kind": "rect",
+                        "bbox": list(rect * turn),
+                        "color": fill,
+                        "stroke_color": stroke,
+                        "filled": fill is not None,
+                        "stroked": stroke is not None,
+                        "linewidth": width,
+                    }
+                )
+    return Page(
+        elements, width=pdf_page.rect.width, height=pdf_page.rect.height, original=pdf_page
+    )
+
+
+def from_pdfplumber(pdf_page: Any) -> Page:
+    """Read a pdfplumber page's text, lines and rectangles into a ``boxselect.Page``."""
+
+    def box(obj: Dict[str, Any]) -> List[float]:
+        return [float(obj[side]) for side in ("x0", "top", "x1", "bottom")]
+
+    words = []
+    for word in pdf_page.extract_words(extra_attrs=["fontname", "size", "non_stroking_color"]):
+        bold, italic = infer_style_from_font(word["fontname"])
+        words.append(
+            {
+                "kind": "text",
+                "bbox": box(word),
+                "text": word["text"],
+                "font": word["fontname"],
+                "size": float(word["size"]),
+                "bold": bold,
+                "italic": italic,
+                "color": word["non_stroking_color"],
+                "source": "native",
+            }
+        )
+    elements = _join_words(words)
+    for rect in pdf_page.rects:
+        elements.append(
+            {
+                "kind": "rect",
+                "bbox": box(rect),
+                "color": rect["non_stroking_color"] if rect["fill"] else None,
+                "stroke_color": rect["stroking_color"] if rect["stroke"] else None,
+                "filled": bool(rect["fill"]),
+                "stroked": bool(rect["stroke"]),
+                "linewidth": float(rect["linewidth"] or 0),
+            }
+        )
+    for line in pdf_page.lines:
+        elements.append(
+            {
+                "kind": "line",
+                "bbox": box(line),
+                "stroke_color": line["stroking_color"],
+                "linewidth": float(line["linewidth"] or 1),
+            }
+        )
+    return Page(
+        elements,
+        width=float(pdf_page.width),
+        height=float(pdf_page.height),
+        original=pdf_page,
     )

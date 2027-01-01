@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+
+import pytest
+
+import boxselect
+
+pymupdf = pytest.importorskip("pymupdf")
+
+SAMPLE = Path(__file__).parent.parent / "demo" / "samples" / "tenement-inspection"
+
+
+def _pdf_page(rotation=0):
+    page = pymupdf.open().new_page(width=300, height=200)
+    page.draw_rect((20, 20, 280, 120), color=(0, 0, 0), fill=(0.9, 0.9, 0.9))
+    page.draw_line((20, 150), (280, 150), color=(1, 0, 0), width=2)
+    page.insert_text((30, 42), "Plant Price", fontname="hebo", fontsize=11, color=(1, 0, 0))
+    page.insert_text((30, 64), "Thyme", fontsize=11)
+    page.set_rotation(rotation)
+    return page
+
+
+def test_reads_words_lines_and_rectangles():
+    pdf_page = _pdf_page()
+    page = boxselect.from_pymupdf(pdf_page)
+    assert [m.text for m in page.find_all("text")] == ["Plant Price", "Thyme"]
+    assert [m.text for m in page.find_all("text:bold")] == ["Plant Price"]
+    assert [m.text for m in page.find_all("text[color~=red]")] == ["Plant Price"]
+    assert page.find('rect:has(> text:contains("Plant"))').bbox == pytest.approx((20, 20, 280, 120))
+    assert page.find("line[linewidth=2]").bbox == pytest.approx((20, 150, 280, 150))
+    assert (page.width, page.height) == (300, 200)
+    assert page.original is pdf_page
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_boxes_follow_the_page_as_displayed(rotation):
+    pdf_page = _pdf_page(rotation)
+    page = boxselect.from_pymupdf(pdf_page)
+    shown = pymupdf.Rect(20, 20, 280, 120) * pdf_page.rotation_matrix
+    assert page.find("rect").bbox == pytest.approx(tuple(shown))
+    assert (page.width, page.height) == (pdf_page.rect.width, pdf_page.rect.height)
+
+
+def test_regions_and_matches_know_their_page():
+    page = boxselect.from_pymupdf(_pdf_page())
+    plant = page.find('text:contains("Plant")')
+    assert plant.page is page
+    assert plant.below().page is page
+
+
+def _open(reader):
+    if reader == "pymupdf":
+        return boxselect.from_pymupdf(pymupdf.open(SAMPLE.with_suffix(".pdf"))[0])
+    pdfplumber = pytest.importorskip("pdfplumber")
+    return boxselect.from_pdfplumber(pdfplumber.open(SAMPLE.with_suffix(".pdf")).pages[0])
+
+
+@pytest.mark.parametrize("reader", ["pymupdf", "pdfplumber"])
+def test_matches_the_sample_page(reader):
+    sample = json.loads(SAMPLE.with_suffix(".json").read_text())
+    expected = sample["elements"] if isinstance(sample, dict) else sample
+    page = _open(reader)
+    for kind in ("text", "rect", "line"):
+        want = sorted((e["bbox"], e.get("text")) for e in expected if e["kind"] == kind)
+        got = sorted((list(m.bbox), m.text) for m in page.find_all(kind))
+        assert [text for _, text in got] == [text for _, text in want]
+        for (box, _), (expected_box, _) in zip(got, want):
+            assert box == pytest.approx(expected_box, abs=3)
+
+
+@pytest.mark.parametrize("reader", ["pymupdf", "pdfplumber"])
+def test_readme_queries(reader):
+    page = _open(reader)
+    assert page.find('text[color~=red]:starts-with("INS-")').text == "INS-J4C0BR115"
+    assert page.find('text:ocr("New Y0rk, N.Y.")').text == "New York, N.Y."
+    label = page.find('text:contains("Violation Count:")')
+    assert label.right(until="text").find("text").text == "6"

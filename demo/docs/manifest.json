@@ -1,0 +1,27 @@
+[
+  {
+    "id": "quickstart",
+    "title": "Quickstart",
+    "file": "docs/01-quickstart.md"
+  },
+  {
+    "id": "selectors",
+    "title": "Selector reference",
+    "file": "docs/02-selectors.md"
+  },
+  {
+    "id": "regions",
+    "title": "Spatial regions",
+    "file": "docs/03-regions.md"
+  },
+  {
+    "id": "ocr-and-colors",
+    "title": "Fuzzy OCR and colors",
+    "file": "docs/04-ocr-and-colors.md"
+  },
+  {
+    "id": "schema",
+    "title": "Element schema",
+    "file": "docs/05-schema-and-adapters.md"
+  }
+]

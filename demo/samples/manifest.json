@@ -4,6 +4,7 @@
     "label": "tenement-inspection.pdf (p1)",
     "subtitle": "Tenement Housing Inspection (INS-J4C0BR115) - boxed red ID, summary band, 2pt rule & Total row",
     "url": "samples/tenement-inspection.json",
+    "pdf": "samples/tenement-inspection.pdf",
     "elementCount": 88
   },
   {

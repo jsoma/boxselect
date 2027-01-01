@@ -1,10 +1,25 @@
 import init, { Page, referencedFields } from "./pkg/boxselect.js";
+import { generateCodeSnippet, renderMarkdown } from "./docs.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const LANG_STORAGE_KEY = "boxselect_lang";
+
+function loadSavedLang() {
+  try {
+    const v = localStorage.getItem(LANG_STORAGE_KEY);
+    if (v === "python" || v === "js" || v === "rust") return v;
+  } catch {
+    // ignore storage errors
+  }
+  return "python";
+}
 
 const state = {
+  mode: "playground",
+  lang: loadSavedLang(),
   manifest: [],
   doc: null,
+  docEntry: null,
   page: null,
   matchedIndices: [],
   anchorIndices: [],
@@ -12,12 +27,23 @@ const state = {
   activePresetIdx: -1,
   pinnedIdx: null,
   hoveredIdx: null,
+  docsManifest: [],
+  docsCache: new Map(),
+  activeDocPageId: null,
 };
 
 const els = {
   wasmStatus: document.getElementById("wasm-status"),
+  brandLink: document.getElementById("brand-link"),
+  modeTabs: Array.from(document.querySelectorAll("[data-mode]")),
+  playgroundView: document.getElementById("playground-view"),
+  docsView: document.getElementById("docs-view"),
+  docsNav: document.getElementById("docs-nav"),
+  docsContent: document.getElementById("docs-content"),
   docSelect: document.getElementById("doc-select"),
   docMeta: document.getElementById("doc-meta"),
+  downloadJson: document.getElementById("download-json"),
+  downloadPdf: document.getElementById("download-pdf"),
   selectorInput: document.getElementById("selector-input"),
   matchCount: document.getElementById("match-count"),
   evalTime: document.getElementById("eval-time"),
@@ -41,6 +67,8 @@ const els = {
   bandExpBottom: document.getElementById("band-exp-bottom"),
   bandIncSrc: document.getElementById("band-inc-src"),
   bandIncEnd: document.getElementById("band-inc-end"),
+  liveSnippet: document.querySelector("#live-snippet code"),
+  copySnippet: document.getElementById("copy-snippet"),
   matchesList: document.getElementById("matches-list"),
   matchesSummary: document.getElementById("matches-summary"),
   toggleAllBoxes: document.getElementById("toggle-all-boxes"),
@@ -95,8 +123,113 @@ function escapeSelectorString(s) {
   return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+function flashCopied(btn) {
+  const orig = btn.textContent;
+  btn.textContent = "Copied";
+  setTimeout(() => {
+    btn.textContent = orig;
+  }, 1200);
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) flashCopied(btn);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    if (btn) flashCopied(btn);
+  }
+}
+
+function currentBandConfig() {
+  if (!els.bandEnabled.checked) return null;
+  const sizeVal = parseFloat(els.bandSize.value);
+  const offVal = parseFloat(els.bandOffset.value);
+  return {
+    direction: els.bandDir.value,
+    overlap: els.bandOverlap.value,
+    crossSize: els.bandCross.value,
+    size: Number.isFinite(sizeVal) ? sizeVal : undefined,
+    until: els.bandUntil.value.trim() || undefined,
+    inner: els.bandInner.value.trim() || "*",
+    offset: Number.isFinite(offVal) && offVal !== 0 ? offVal : 0,
+    expandTop: parseFloat(els.bandExpTop.value) || 0,
+    expandBottom: parseFloat(els.bandExpBottom.value) || 0,
+    expandRight: parseFloat(els.bandExpRight.value) || 0,
+    includeSource: els.bandIncSrc.checked,
+    includeEndpoint: els.bandIncEnd.checked,
+  };
+}
+
+function updateLiveSnippet() {
+  if (!els.liveSnippet) return;
+  const code = generateCodeSnippet(state.lang, {
+    docId: state.docEntry ? state.docEntry.id : "page",
+    docWidth: state.doc ? state.doc.width : 612,
+    docHeight: state.doc ? state.doc.height : 792,
+    query: els.selectorInput.value.trim() || "text",
+    band: currentBandConfig(),
+  });
+  els.liveSnippet.textContent = code;
+}
+
+function syncLanguageUI() {
+  document.querySelectorAll("[data-lang-switch]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.langSwitch === state.lang);
+  });
+  document.querySelectorAll("[data-code-group]").forEach((group) => {
+    const panes = Array.from(group.querySelectorAll("[data-lang-pane]"));
+    const match = panes.find((p) => p.dataset.langPane === state.lang) || panes[0];
+    panes.forEach((p) => p.classList.toggle("active", p === match));
+    group.querySelectorAll("[data-lang-switch]").forEach((btn) => {
+      btn.classList.toggle("active", match && btn.dataset.langSwitch === match.dataset.langPane);
+    });
+  });
+  // Only update code text; never reset selector, PDF preview, or SVG highlights.
+  updateLiveSnippet();
+}
+
+function setLanguage(lang) {
+  if (lang !== "python" && lang !== "js" && lang !== "rust") return;
+  state.lang = lang;
+  try {
+    localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors
+  }
+  syncLanguageUI();
+}
+
+function setMode(mode, { updateHash = true } = {}) {
+  state.mode = mode === "docs" ? "docs" : "playground";
+  els.modeTabs.forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.mode === state.mode);
+  });
+  els.playgroundView.classList.toggle("hidden", state.mode !== "playground");
+  els.docsView.classList.toggle("hidden", state.mode !== "docs");
+
+  if (state.mode === "playground") {
+    requestAnimationFrame(applyZoom);
+    if (updateHash && window.location.hash !== "#playground") {
+      history.replaceState(null, "", "#playground");
+    }
+  } else {
+    const pageId = state.activeDocPageId || (state.docsManifest[0] && state.docsManifest[0].id);
+    if (pageId) {
+      showDocPage(pageId, { updateHash });
+    }
+  }
+}
+
 function applyZoom() {
-  if (!state.doc) return;
+  if (!state.doc || state.mode !== "playground") return;
   const mode = els.zoomSelect.value;
   const { width, height } = state.doc;
   if (mode === "fit") {
@@ -150,12 +283,13 @@ function renderReferencedFields(query) {
   } catch {
     const span = document.createElement("span");
     span.className = "field-pill-none";
-    span.textContent = "—";
+    span.textContent = "-";
     els.refFields.appendChild(span);
   }
 }
 
 function runQuery() {
+  updateLiveSnippet();
   if (!state.page || !state.doc) return;
   const query = els.selectorInput.value.trim();
   renderReferencedFields(query);
@@ -291,7 +425,6 @@ function renderOverlay() {
   const showAll = els.toggleAllBoxes.checked;
   const showIdx = els.toggleIndices.checked;
 
-  // 1. Base wireframe layer (interactive hit targets for every element)
   const baseGroup = document.createElementNS(SVG_NS, "g");
   for (let i = 0; i < state.doc.elements.length; i++) {
     const el = state.doc.elements[i];
@@ -303,7 +436,6 @@ function renderOverlay() {
   }
   frag.appendChild(baseGroup);
 
-  // 2. Band crop rectangle + anchor highlights
   if (state.bandBbox) {
     const [bx0, btop, bx1, bbot] = state.bandBbox;
     const brect = document.createElementNS(SVG_NS, "rect");
@@ -320,7 +452,6 @@ function renderOverlay() {
     }
   }
 
-  // 3. Matched elements layer
   const hitGroup = document.createElementNS(SVG_NS, "g");
   for (const idx of state.matchedIndices) {
     const el = state.doc.elements[idx];
@@ -336,7 +467,6 @@ function renderOverlay() {
   }
   frag.appendChild(hitGroup);
 
-  // 4. Focus ring (hovered or pinned element)
   const focusIdx = state.hoveredIdx ?? state.pinnedIdx;
   if (focusIdx !== null && state.doc.elements[focusIdx]) {
     frag.appendChild(makeSvgBox(state.doc.elements[focusIdx], "box-focus"));
@@ -399,7 +529,7 @@ function updateInspector() {
 
   const pairs = [
     ["bbox", `[${el.bbox.map((v) => v.toFixed(1)).join(", ")}]`],
-    ["w×h", `${(el.bbox[2] - el.bbox[0]).toFixed(1)}×${(el.bbox[3] - el.bbox[1]).toFixed(1)}`],
+    ["w x h", `${(el.bbox[2] - el.bbox[0]).toFixed(1)} x ${(el.bbox[3] - el.bbox[1]).toFixed(1)}`],
   ];
   if (el.font) pairs.push(["font", el.font]);
   if (el.size != null) pairs.push(["size", `${el.size}pt`]);
@@ -458,7 +588,9 @@ function applyPreset(preset, presetIdx) {
     els.bandControls.classList.remove("hidden");
     els.bandDir.value = preset.band.direction || "below";
     els.bandOverlap.value = preset.band.overlap || "center";
-    els.bandCross.value = preset.band.crossSize || "full";
+    els.bandCross.value =
+      preset.band.crossSize ||
+      (preset.band.direction === "left" || preset.band.direction === "right" ? "element" : "full");
     els.bandSize.value = preset.band.size != null ? String(preset.band.size) : "";
     els.bandUntil.value = preset.band.until || "";
     els.bandInner.value = preset.band.inner || "text";
@@ -492,9 +624,9 @@ function renderPresets() {
   });
 }
 
-async function loadDocument(url) {
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to fetch ${url}: ${resp.status}`);
+async function loadDocument(entry, { applyDefaultPreset = true } = {}) {
+  const resp = await fetch(entry.url);
+  if (!resp.ok) throw new Error(`Failed to fetch ${entry.url}: ${resp.status}`);
   const doc = await resp.json();
 
   if (state.page) {
@@ -502,9 +634,21 @@ async function loadDocument(url) {
     state.page = null;
   }
   state.doc = doc;
+  state.docEntry = entry;
   state.pinnedIdx = null;
   state.hoveredIdx = null;
-  state.activePresetIdx = 0;
+  state.activePresetIdx = applyDefaultPreset ? 0 : -1;
+
+  els.docSelect.value = entry.id;
+  els.downloadJson.href = entry.url;
+  els.downloadJson.download = `${entry.id}.json`;
+  if (entry.pdf) {
+    els.downloadPdf.href = entry.pdf;
+    els.downloadPdf.download = `${entry.id}.pdf`;
+    els.downloadPdf.classList.remove("hidden");
+  } else {
+    els.downloadPdf.classList.add("hidden");
+  }
 
   state.page = Page.fromElements(doc.elements, doc.width, doc.height);
 
@@ -515,27 +659,194 @@ async function loadDocument(url) {
   const summary = Object.entries(counts)
     .map(([k, n]) => `${n} ${k}`)
     .join(" · ");
-  els.docMeta.textContent = `${doc.width}×${doc.height} pt · ${summary} — ${doc.subtitle}`;
+  els.docMeta.textContent = `${doc.width}x${doc.height} pt · ${summary} - ${doc.subtitle}`;
 
   els.pdfImg.src = doc.image;
   applyZoom();
 
-  if (doc.presets && doc.presets.length > 0) {
+  if (applyDefaultPreset && doc.presets && doc.presets.length > 0) {
     applyPreset(doc.presets[0], 0);
-  } else {
+  } else if (applyDefaultPreset) {
     els.selectorInput.value = doc.defaultQuery || "text";
     els.bandEnabled.checked = false;
     els.bandControls.classList.add("hidden");
     renderPresets();
     runQuery();
+  } else {
+    renderPresets();
   }
   updateInspector();
 }
 
+/* ---------------- DOCS VIEW ---------------- */
+
+function renderDocsNav() {
+  els.docsNav.innerHTML = "";
+  for (const item of state.docsManifest) {
+    const wrap = document.createElement("div");
+    wrap.className = "docs-nav-group";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "docs-nav-item" + (state.activeDocPageId === item.id ? " active" : "");
+    btn.textContent = item.title;
+    btn.addEventListener("click", () => showDocPage(item.id));
+    wrap.appendChild(btn);
+
+    const cached = state.docsCache.get(item.id);
+    if (state.activeDocPageId === item.id && cached && cached.headings.length > 0) {
+      const sub = document.createElement("div");
+      sub.className = "docs-subnav";
+      for (const h of cached.headings) {
+        const a = document.createElement("a");
+        a.className = `docs-subnav-link level-${h.level}`;
+        a.href = `#docs/${item.id}/${h.id}`;
+        a.textContent = h.text;
+        a.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          const target = document.getElementById(h.id);
+          if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+        sub.appendChild(a);
+      }
+      wrap.appendChild(sub);
+    }
+    els.docsNav.appendChild(wrap);
+  }
+}
+
+async function showDocPage(pageId, { anchorId = null, updateHash = true } = {}) {
+  const entry = state.docsManifest.find((d) => d.id === pageId) || state.docsManifest[0];
+  if (!entry) return;
+
+  state.activeDocPageId = entry.id;
+  if (updateHash) {
+    const nextHash = anchorId ? `#docs/${entry.id}/${anchorId}` : `#docs/${entry.id}`;
+    if (window.location.hash !== nextHash) {
+      history.replaceState(null, "", nextHash);
+    }
+  }
+
+  let rendered = state.docsCache.get(entry.id);
+  if (!rendered) {
+    const resp = await fetch(entry.file);
+    if (!resp.ok) throw new Error(`Failed to fetch ${entry.file}: ${resp.status}`);
+    const md = await resp.text();
+    rendered = renderMarkdown(md);
+    state.docsCache.set(entry.id, rendered);
+  }
+
+  els.docsContent.innerHTML = `<div class="docs-article">${rendered.html}</div>`;
+  renderDocsNav();
+  syncLanguageUI();
+
+  if (anchorId) {
+    const target = document.getElementById(anchorId);
+    if (target) target.scrollIntoView({ block: "start" });
+  } else {
+    els.docsContent.scrollTop = 0;
+  }
+}
+
+async function openInPlaygroundFromDocs(btn) {
+  const docId = btn.dataset.tryDoc;
+  const query = btn.dataset.tryQuery;
+  const dir = btn.dataset.tryDir;
+  const until = btn.dataset.tryUntil;
+  const inner = btn.dataset.tryInner;
+
+  setMode("playground");
+
+  const entry = state.manifest.find((m) => m.id === docId);
+  if (entry && (!state.docEntry || state.docEntry.id !== entry.id)) {
+    await loadDocument(entry, { applyDefaultPreset: false });
+  }
+
+  if (dir) {
+    applyPreset(
+      {
+        query,
+        band: {
+          direction: dir,
+          until: until || "",
+          inner: inner || "text",
+          crossSize: dir === "left" || dir === "right" ? "element" : "full",
+          includeSource: false,
+          includeEndpoint: dir === "right",
+        },
+      },
+      -1
+    );
+  } else {
+    applyPreset({ query }, -1);
+  }
+}
+
+function handleHashNavigation() {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (hash.startsWith("docs")) {
+    const parts = hash.split("/");
+    const pageId = parts[1] || (state.docsManifest[0] && state.docsManifest[0].id);
+    const anchorId = parts[2] || null;
+    state.mode = "docs";
+    els.modeTabs.forEach((tab) => tab.classList.toggle("active", tab.dataset.mode === "docs"));
+    els.playgroundView.classList.add("hidden");
+    els.docsView.classList.remove("hidden");
+    if (pageId) showDocPage(pageId, { anchorId, updateHash: false });
+  } else {
+    setMode("playground", { updateHash: false });
+  }
+}
+
 function wireEvents() {
+  els.brandLink.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    setMode("playground");
+  });
+
+  els.modeTabs.forEach((tab) => {
+    tab.addEventListener("click", () => setMode(tab.dataset.mode));
+  });
+
+  // Global delegated handler for all language switches, copy buttons, and Try buttons
+  document.addEventListener("click", (ev) => {
+    const langBtn = ev.target.closest("[data-lang-switch]");
+    if (langBtn) {
+      setLanguage(langBtn.dataset.langSwitch);
+      return;
+    }
+
+    const copyGroupBtn = ev.target.closest("[data-copy-group]");
+    if (copyGroupBtn) {
+      const group = copyGroupBtn.closest("[data-code-group]");
+      const activeCode = group && group.querySelector(".code-pane.active code");
+      if (activeCode) copyText(activeCode.textContent, copyGroupBtn);
+      return;
+    }
+
+    const copySingleBtn = ev.target.closest("[data-copy-single]");
+    if (copySingleBtn) {
+      const wrap = copySingleBtn.closest(".code-single");
+      const code = wrap && wrap.querySelector("code");
+      if (code) copyText(code.textContent, copySingleBtn);
+      return;
+    }
+
+    const tryBtn = ev.target.closest(".try-btn");
+    if (tryBtn) {
+      openInPlaygroundFromDocs(tryBtn);
+    }
+  });
+
+  els.copySnippet.addEventListener("click", () => {
+    if (els.liveSnippet) copyText(els.liveSnippet.textContent, els.copySnippet);
+  });
+
+  window.addEventListener("hashchange", handleHashNavigation);
+
   els.docSelect.addEventListener("change", () => {
     const entry = state.manifest.find((m) => m.id === els.docSelect.value);
-    if (entry) loadDocument(entry.url);
+    if (entry) loadDocument(entry);
   });
 
   els.selectorInput.addEventListener("input", () => {
@@ -549,6 +860,11 @@ function wireEvents() {
     state.activePresetIdx = -1;
     renderPresets();
     runQuery();
+  });
+
+  els.bandDir.addEventListener("change", () => {
+    els.bandCross.value =
+      els.bandDir.value === "left" || els.bandDir.value === "right" ? "element" : "full";
   });
 
   for (const ctrl of [
@@ -605,6 +921,7 @@ function wireEvents() {
     els.bandEnabled.checked = true;
     els.bandControls.classList.remove("hidden");
     els.bandDir.value = "below";
+    els.bandCross.value = "full";
     els.bandSize.value = "160";
     els.bandInner.value = "text";
     state.activePresetIdx = -1;
@@ -621,33 +938,47 @@ function wireEvents() {
 }
 
 async function boot() {
-  try {
-    const t0 = performance.now();
-    await init();
-    const dt = performance.now() - t0;
-    els.wasmStatus.textContent = `WASM ready · ${dt.toFixed(0)} ms`;
+  wireEvents();
+  syncLanguageUI();
+
+  const [wasmResult, samplesResp, docsResp] = await Promise.allSettled([
+    (async () => {
+      const t0 = performance.now();
+      await init();
+      return performance.now() - t0;
+    })(),
+    fetch("samples/manifest.json").then((r) => r.json()),
+    fetch("docs/manifest.json").then((r) => r.json()),
+  ]);
+
+  if (docsResp.status === "fulfilled") {
+    state.docsManifest = docsResp.value;
+    renderDocsNav();
+  }
+
+  if (wasmResult.status === "fulfilled") {
+    els.wasmStatus.textContent = `WASM ready · ${wasmResult.value.toFixed(0)} ms`;
     els.wasmStatus.className = "pill pill-ready";
-  } catch (err) {
+  } else {
     els.wasmStatus.textContent = "WASM failed";
     els.wasmStatus.className = "pill pill-error";
-    showError(err);
-    return;
+    showError(wasmResult.reason);
   }
 
-  wireEvents();
-
-  const resp = await fetch("samples/manifest.json");
-  state.manifest = await resp.json();
-  for (const m of state.manifest) {
-    const opt = document.createElement("option");
-    opt.value = m.id;
-    opt.textContent = `${m.label} (${m.elementCount} boxes)`;
-    els.docSelect.appendChild(opt);
+  if (samplesResp.status === "fulfilled") {
+    state.manifest = samplesResp.value;
+    for (const m of state.manifest) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = `${m.label} (${m.elementCount} boxes)`;
+      els.docSelect.appendChild(opt);
+    }
+    if (state.manifest.length > 0 && wasmResult.status === "fulfilled") {
+      await loadDocument(state.manifest[0]);
+    }
   }
 
-  if (state.manifest.length > 0) {
-    await loadDocument(state.manifest[0].url);
-  }
+  handleHashNavigation();
 }
 
 boot();

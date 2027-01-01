@@ -20,8 +20,8 @@
       "query": "text:ocr(\"New Y0rk, N.Y.\")"
     },
     {
-      "label": "OCR on ID",
-      "query": "text:ocr(\"INS-JACOBRIIS\")"
+      "label": "ID prefix",
+      "query": "text:starts-with(\"INS-\")"
     },
     {
       "label": "Largest font",

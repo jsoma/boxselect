@@ -11,21 +11,21 @@ PDF extraction and OCR output are rarely exact: scanned letters swap `0` for `O`
 hits = page.find_all('text:ocr("New Y0rk, N.Y.")')
 
 # Score two strings directly
-score = boxselect.ocr_score("INS-JACOBRIIS", "INS-J4C0BR115")
+score = boxselect.ocr_score("New Y0rk, N.Y.", "New York, N.Y.")
 ```
 
 ```js
 import { ocrScore } from "boxselect";
 
 const hits = page.findAll('text:ocr("New Y0rk, N.Y.")');
-const score = ocrScore("INS-JACOBRIIS", "INS-J4C0BR115");
+const score = ocrScore("New Y0rk, N.Y.", "New York, N.Y.");
 ```
 
 ```rust
 use boxselect::{ocr_score, Selector};
 
 let sel = Selector::parse(r#"text:ocr("New Y0rk, N.Y.")"#)?;
-let score = ocr_score("INS-JACOBRIIS", "INS-J4C0BR115");
+let score = ocr_score("New Y0rk, N.Y.", "New York, N.Y.");
 ```
 
 <!-- try: tenement-inspection | text:ocr("New Y0rk, N.Y.") | Try OCR typo match in Playground -->
@@ -36,7 +36,7 @@ Fuzzy matching is restricted on numbers so distinct IDs, amounts, and counts do 
 
 - Pure numeric tokens require exact agreement on sign, decimal placement, `%` suffix, and digit sequence (`Total 12.50` never matches `Total 125.0`; `Total 42` never matches `Total 42%`; `Inspection Number 8` rejects `Inspection Number 7 of 8`).
 - Conflicting currency symbols reject when both strings specify a currency (`$42` rejects `42€`). Pair `:ocr(...)` with a literal check when currency presence itself is required.
-- Alphanumeric identifiers allow known OCR look-alike letters (`Policy 12345` matches `Policy 1234S`; `INS-JACOBRIIS` matches `INS-J4C0BR115`), while differing pure-digit substitutions (`INS-1234` vs `INS-1284`) are rejected.
+- Alphanumeric identifiers allow known OCR look-alike letters (`Policy 12345` matches `Policy 1234S`; `INS-JACOBRIIS` vs `INS-J4C0BR115` scores `0.84`, matching with an explicit `0.8` threshold), while differing pure-digit substitutions (`INS-1234` vs `INS-1284`) are rejected.
 
 ## Approximate matching (`~=`)
 

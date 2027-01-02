@@ -49,10 +49,10 @@ export interface ElementInput {
   color?: ColorInput | null;
   fill_color?: ColorInput | null;
   fillColor?: ColorInput | null;
-  fill?: ColorInput | boolean | null;
+  fill?: ColorInput | null;
   stroke_color?: ColorInput | null;
   strokeColor?: ColorInput | null;
-  stroke?: ColorInput | boolean | null;
+  stroke?: ColorInput | null;
   filled?: boolean | null;
   stroked?: boolean | null;
   linewidth?: number | null;
@@ -73,6 +73,13 @@ export interface RegionOptionsInput {
   includeSource?: boolean;
   includeEndpoint?: boolean;
   offset?: number;
+}
+
+export interface ExpandOptionsInput {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
 }
 
 export interface FontStyleResult {
@@ -163,6 +170,9 @@ extern "C" {
 
     #[wasm_bindgen(typescript_type = "RegionOptionsInput")]
     pub type JsRegionOptionsInput;
+
+    #[wasm_bindgen(typescript_type = "ExpandOptionsInput")]
+    pub type JsExpandOptionsInput;
 
     #[wasm_bindgen(typescript_type = "OpenOptionsInput")]
     pub type JsOpenOptionsInput;
@@ -544,21 +554,11 @@ impl Region {
         self.region.endpoint_idx
     }
 
-    pub fn expand(
-        &self,
-        top: Option<f64>,
-        bottom: Option<f64>,
-        left: Option<f64>,
-        right: Option<f64>,
-    ) -> Result<Region, JsValue> {
+    pub fn expand(&self, options: Option<JsExpandOptionsInput>) -> Result<Region, JsValue> {
+        let (top, bottom, left, right) = parse_expand_opts(options)?;
         let next = self
             .region
-            .expand(
-                top.unwrap_or(0.0),
-                bottom.unwrap_or(0.0),
-                left.unwrap_or(0.0),
-                right.unwrap_or(0.0),
-            )
+            .expand(top, bottom, left, right)
             .map_err(js_core_err)?;
         Ok(Region {
             page: Rc::clone(&self.page),
@@ -979,6 +979,53 @@ fn validate_dpi(dpi: Option<f64>) -> Result<f32, JsValue> {
 }
 
 const ALLOWED_OPEN_OPTION_KEYS: &[&str] = &["password", "words"];
+const ALLOWED_EXPAND_OPTION_KEYS: &[&str] = &["top", "bottom", "left", "right"];
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct JsExpandOptions {
+    top: Option<f64>,
+    bottom: Option<f64>,
+    left: Option<f64>,
+    right: Option<f64>,
+}
+
+fn parse_expand_opts(
+    options: Option<JsExpandOptionsInput>,
+) -> Result<(f64, f64, f64, f64), JsValue> {
+    let Some(opts_wrapped) = options else {
+        return Ok((0.0, 0.0, 0.0, 0.0));
+    };
+    let options: JsValue = opts_wrapped.into();
+    if options.is_undefined() || options.is_null() {
+        return Ok((0.0, 0.0, 0.0, 0.0));
+    }
+    if !options.is_object() || js_sys::Array::is_array(&options) {
+        return Err(js_typed_err(
+            "invalid_argument",
+            "expand() options must be a plain object such as { top, bottom, left, right }",
+        ));
+    }
+    let keys = js_sys::Object::keys(&js_sys::Object::from(options.clone()));
+    for k in keys.iter() {
+        let Some(name) = k.as_string() else {
+            continue;
+        };
+        if !ALLOWED_EXPAND_OPTION_KEYS.contains(&name.as_str()) {
+            return Err(js_typed_err(
+                "invalid_argument",
+                &format!("unknown expand() option {name:?}"),
+            ));
+        }
+    }
+    let raw: JsExpandOptions = serde_wasm_bindgen::from_value(options).map_err(js_serde_err)?;
+    Ok((
+        raw.top.unwrap_or(0.0),
+        raw.bottom.unwrap_or(0.0),
+        raw.left.unwrap_or(0.0),
+        raw.right.unwrap_or(0.0),
+    ))
+}
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]

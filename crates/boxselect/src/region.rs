@@ -875,7 +875,6 @@ fn build_region(
 
     // 4. Detect inverted or completely out-of-scope intervals BEFORE clamping so an
     // out-of-bounds host cannot manufacture a spurious strip along the scope edge.
-    let mut collapsed = false;
     if p1 < p0 || p0 > scope.p1 || p1 < scope.p0 {
         let mid = p0.clamp(scope.p0, scope.p1);
         p0 = mid;
@@ -883,7 +882,6 @@ fn build_region(
         p0_inc = false;
         p1_inc = false;
         endpoint_idx = None;
-        collapsed = true;
     } else {
         p0 = p0.clamp(scope.p0, scope.p1);
         p1 = p1.clamp(scope.p0, scope.p1);
@@ -892,13 +890,6 @@ fn build_region(
         }
         if p1 == scope.p1 {
             p1_inc &= scope_e.p1_inc;
-        }
-        if p1 < p0 {
-            p1 = p0;
-            p0_inc = false;
-            p1_inc = false;
-            endpoint_idx = None;
-            collapsed = true;
         }
     }
 
@@ -909,7 +900,6 @@ fn build_region(
         c0_inc = false;
         c1_inc = false;
         endpoint_idx = None;
-        collapsed = true;
     } else {
         c0 = c0.clamp(scope.c0, scope.c1);
         c1 = c1.clamp(scope.c0, scope.c1);
@@ -920,7 +910,6 @@ fn build_region(
             c1_inc &= scope_e.c1_inc;
         }
     }
-    let _ = collapsed;
 
     let bbox = unproject_bbox(ProjectedBox { p0, p1, c0, c1 }, direction)?;
     let edges = unproject_edges(

@@ -23,10 +23,6 @@ use crate::color::parse_color;
 use crate::error::Error;
 use crate::fuzzy::DEFAULT_OCR_THRESHOLD;
 
-/// Legacy default radius for `:near` (kept as a constant for host adapters such as `natural-pdf`;
-/// standalone `:near(selector, distance)` requires an explicit distance argument).
-pub const DEFAULT_NEAR_DISTANCE: f64 = 50.0;
-
 /// Maximum nesting depth for `:not(...)`, `:has(...)`, and spatial sub-selectors.
 pub const MAX_PARSE_DEPTH: usize = 64;
 

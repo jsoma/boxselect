@@ -105,7 +105,7 @@ assert.equal(alpha.index, 0);
 assert.equal(alpha.text, "Alpha");
 const band = alpha.below();
 assert.ok(band);
-const expanded = band.expand(2, 2);
+const expanded = band.expand({ top: 2, bottom: 2 });
 assert.equal(expanded.bbox[1], 8);
 assert.equal(page.find('text:contains("Nonexistent")'), undefined);
 

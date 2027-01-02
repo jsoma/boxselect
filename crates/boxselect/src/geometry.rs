@@ -486,6 +486,16 @@ where
 
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ExtraField {
+    Bool(bool),
+    Number(f64),
+    String(String),
+    Other(serde::de::IgnoredAny),
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
 struct RawElement {
     kind: Kind,
     bbox: BBox,
@@ -539,6 +549,8 @@ struct RawElement {
     checked: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_attrs")]
     attrs: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, ExtraField>,
 }
 
 #[cfg(feature = "serde")]
@@ -554,6 +566,17 @@ impl From<RawElement> for Element {
         for (key, val) in top_flags {
             if let Some(b) = val {
                 attrs.entry(key.to_string()).or_insert(Value::Bool(b));
+            }
+        }
+        for (key, val) in raw.extra {
+            let parsed = match val {
+                ExtraField::Bool(b) => Some(Value::Bool(b)),
+                ExtraField::Number(n) if n.is_finite() => Some(Value::Number(n)),
+                ExtraField::String(s) => Some(Value::String(s)),
+                ExtraField::Number(_) | ExtraField::Other(_) => None,
+            };
+            if let Some(v) = parsed {
+                attrs.entry(key).or_insert(v);
             }
         }
         Self {

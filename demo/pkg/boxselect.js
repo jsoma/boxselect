@@ -644,14 +644,11 @@ export class Region {
         return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
     }
     /**
-     * @param {number | null} [top]
-     * @param {number | null} [bottom]
-     * @param {number | null} [left]
-     * @param {number | null} [right]
+     * @param {ExpandOptionsInput | null} [options]
      * @returns {Region}
      */
-    expand(top, bottom, left, right) {
-        const ret = wasm.region_expand(this.__wbg_ptr, !isLikeNone(top), isLikeNone(top) ? 0 : top, !isLikeNone(bottom), isLikeNone(bottom) ? 0 : bottom, !isLikeNone(left), isLikeNone(left) ? 0 : left, !isLikeNone(right), isLikeNone(right) ? 0 : right);
+    expand(options) {
+        const ret = wasm.region_expand(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

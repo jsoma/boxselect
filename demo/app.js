@@ -352,7 +352,7 @@ function runQuery() {
           const expBottom = parseFloat(els.bandExpBottom.value) || 0;
           const expRight = parseFloat(els.bandExpRight.value) || 0;
           if (expTop !== 0 || expBottom !== 0 || expRight !== 0) {
-            const expanded = band.expand(expTop, expBottom, 0, expRight);
+            const expanded = band.expand({ top: expTop, bottom: expBottom, left: 0, right: expRight });
             band.free();
             band = expanded;
           }

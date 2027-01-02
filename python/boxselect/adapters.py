@@ -12,7 +12,6 @@ __all__ = [
     "from_madder_page",
     "from_pdfplumber",
     "from_pymupdf",
-    "page_from_madder",
     "rescale_normalized_bbox",
 ]
 
@@ -189,9 +188,6 @@ def from_madder(madder_page: Any) -> Page:
         height=float(h) if h is not None else None,
         original=madder_page,
     )
-
-
-page_from_madder = from_madder
 
 
 def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, Any]]:

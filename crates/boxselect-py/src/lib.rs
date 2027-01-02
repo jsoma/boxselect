@@ -235,6 +235,50 @@ fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
             attrs.entry(canonical.to_string()).or_insert(Value::Bool(b));
         }
     }
+    const KNOWN_KEYS: &[&str] = &[
+        "kind",
+        "bbox",
+        "text",
+        "font",
+        "fontname",
+        "size",
+        "bold",
+        "italic",
+        "color",
+        "fill_color",
+        "fillColor",
+        "fill",
+        "stroke_color",
+        "strokeColor",
+        "stroke",
+        "filled",
+        "stroked",
+        "linewidth",
+        "source",
+        "direction",
+        "confidence",
+        "underline",
+        "underlined",
+        "strike",
+        "strikethrough",
+        "highlight",
+        "highlighted",
+        "checked",
+        "attrs",
+    ];
+    for (k, val) in d.iter() {
+        let Ok(ks) = k.extract::<String>() else {
+            continue;
+        };
+        if KNOWN_KEYS.contains(&ks.as_str()) {
+            continue;
+        }
+        if let Some(parsed) = py_to_value(&val) {
+            if matches!(parsed, Value::Bool(_) | Value::Number(_) | Value::String(_)) {
+                attrs.entry(ks).or_insert(parsed);
+            }
+        }
+    }
     el.attrs = attrs;
     Ok(el)
 }

@@ -429,11 +429,11 @@ export function generateCodeSnippet(lang, opts) {
       lines.push(`const anchor = page.find(${jsQuote(query)});`);
       lines.push(`let region = anchor?.${band.direction}(${optsArg});`);
       if (band.expandTop || band.expandBottom || band.expandRight) {
-        lines.push(
-          `region = region?.expand(${band.expandTop || 0}, ${band.expandBottom || 0}, 0, ${
-            band.expandRight || 0
-          });`
-        );
+        const expParts = [];
+        if (band.expandTop) expParts.push(`top: ${band.expandTop}`);
+        if (band.expandBottom) expParts.push(`bottom: ${band.expandBottom}`);
+        if (band.expandRight) expParts.push(`right: ${band.expandRight}`);
+        lines.push(`region = region?.expand({ ${expParts.join(", ")} });`);
       }
       const inner = band.inner || "*";
       const ov = band.overlap && band.overlap !== "center" ? `, ${jsQuote(band.overlap)}` : "";

@@ -33,8 +33,7 @@ pub use eval::{
 pub use fuzzy::{indel_ratio, jaro_winkler_similarity, ocr_score, DEFAULT_OCR_THRESHOLD};
 pub use geometry::{color_from_numeric_seq, BBox, Dir, Element, Kind, Overlap, Value};
 pub use parser::{
-    compile_regex, detect_unsupported_regex_feature, parse_selector, DEFAULT_NEAR_DISTANCE,
-    MAX_PARSE_DEPTH,
+    compile_regex, detect_unsupported_regex_feature, parse_selector, MAX_PARSE_DEPTH,
 };
 #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
 pub use pdf::open;
@@ -43,7 +42,7 @@ pub use pdf::{
     open_bytes, page_from_pageful, pageful_to_elements, word_direction, OpenOptions, PdfDocument,
 };
 pub use region::{CrossSize, Direction, EdgeInclusivity, Match, Page, Region, RegionOptions};
-pub use style::{infer_style_from_font, is_opaque_font_name, strip_subset_prefix, FontStyle};
+pub use style::{infer_style_from_font, strip_subset_prefix, FontStyle};
 
 impl std::str::FromStr for Selector {
     type Err = Error;

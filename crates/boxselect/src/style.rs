@@ -75,12 +75,6 @@ fn is_opaque_clean(clean: &str) -> bool {
     false
 }
 
-/// Return `true` when `font_name` looks like an opaque synthetic ID (e.g. `g_d0_f1`, `F1`,
-/// `R14`, `CIDFont+F1`, `T1_0`) rather than a real typeface name.
-pub fn is_opaque_font_name(font_name: &str) -> bool {
-    is_opaque_clean(strip_subset_prefix(font_name))
-}
-
 fn strip_vendor_suffixes(mut s: &str) -> &str {
     loop {
         let next = s

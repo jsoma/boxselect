@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import boxselect
-from boxselect.adapters import from_madder_page, page_from_madder, rescale_normalized_bbox
+from boxselect.adapters import from_madder_page, rescale_normalized_bbox
 
 
 def test_color_formats_cmyk_grey_fill_and_unknown_color_string():
@@ -173,7 +173,6 @@ def test_madder_independent_italic_direction_and_page_snapshot():
     assert bp.width == 612.0 and bp.height == 792.0
     assert bp.original is mpage
     assert bp.select_indices('text[direction="vertical"]') == [0]
-    assert page_from_madder is boxselect.from_madder
 
     # from_madder joins adjacent upright words into phrases like from_pymupdf/from_pdfplumber
     w1 = SimpleNamespace(x0=20.0, top=10.0, x1=60.0, bottom=21.0, text="Plants", size=11.0, bold=True)
@@ -219,6 +218,30 @@ def test_non_ascii_font_names_and_decoration_precedence():
         ]
     )
     assert page.select_indices("text:underlined") == [0, 2]
+
+    # Top-level custom scalar fields (such as inkcue to_dicts() extras) land in attrs
+    styled_page = boxselect.Page(
+        [
+            {
+                "kind": "text",
+                "bbox": [0, 0, 50, 12],
+                "text": "Shaded",
+                "background_diff": 22.5,
+                "bold_ratio": 0.95,
+                "bold_spans": [[0.0, 1.0]],
+            },
+            {
+                "kind": "text",
+                "bbox": [0, 20, 50, 32],
+                "text": "Plain",
+                "background_diff": 1.2,
+                "attrs": {"background_diff": 30.0},
+            },
+        ]
+    )
+    assert styled_page.select_indices("text[background_diff>15]") == [0, 1]
+    assert styled_page.select_indices("text[background_diff>25]") == [1]
+    assert styled_page.select_indices("text[bold_ratio>=0.9]") == [0]
 
 
 def test_madder_join_words_split_left_and_decorations():

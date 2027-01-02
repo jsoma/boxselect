@@ -30,8 +30,21 @@ const plainPage = boxselect.Page.fromElements(
       background_diff: 21.5,
       bold_spans: [[0, 1]],
     },
-    { kind: "line", bbox: [0, 20, 80, 20], stroked: true, strokeColor: "#ff0000", linewidth: 1 },
-    { kind: "rect", bbox: [0, 30, 40, 45], filled: true, fillColor: "#0000ff" },
+    {
+      kind: "line",
+      bbox: [0, 20, 80, 20],
+      stroked: true,
+      stroke_color: null,
+      strokeColor: "#ff0000",
+      linewidth: 1,
+    },
+    {
+      kind: "rect",
+      bbox: [0, 30, 40, 45],
+      filled: true,
+      fill_color: null,
+      fillColor: "#0000ff",
+    },
   ],
   100,
   50

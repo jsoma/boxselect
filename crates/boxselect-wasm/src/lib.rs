@@ -64,6 +64,7 @@ export interface ElementInput {
   highlight?: boolean | null;
   checked?: boolean | null;
   attrs?: Record<string, string | number | boolean | null> | null;
+  [key: string]: unknown;
 }
 
 export interface RegionOptionsInput {

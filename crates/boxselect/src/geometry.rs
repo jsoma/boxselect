@@ -513,12 +513,24 @@ struct RawElement {
     italic: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     color: Option<[u8; 3]>,
-    #[serde(default, alias = "fillColor", deserialize_with = "deserialize_opt_color")]
+    #[serde(default, deserialize_with = "deserialize_opt_color")]
     fill_color: Option<[u8; 3]>,
+    #[serde(
+        default,
+        rename = "fillColor",
+        deserialize_with = "deserialize_opt_color"
+    )]
+    fill_color_camel: Option<[u8; 3]>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     fill: Option<[u8; 3]>,
-    #[serde(default, alias = "strokeColor", deserialize_with = "deserialize_opt_color")]
+    #[serde(default, deserialize_with = "deserialize_opt_color")]
     stroke_color: Option<[u8; 3]>,
+    #[serde(
+        default,
+        rename = "strokeColor",
+        deserialize_with = "deserialize_opt_color"
+    )]
+    stroke_color_camel: Option<[u8; 3]>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     stroke: Option<[u8; 3]>,
     #[serde(default)]
@@ -587,8 +599,15 @@ impl From<RawElement> for Element {
             size: raw.size,
             bold: raw.bold,
             italic: raw.italic,
-            color: raw.color.or(raw.fill_color).or(raw.fill),
-            stroke_color: raw.stroke_color.or(raw.stroke),
+            color: raw
+                .color
+                .or(raw.fill_color)
+                .or(raw.fill_color_camel)
+                .or(raw.fill),
+            stroke_color: raw
+                .stroke_color
+                .or(raw.stroke_color_camel)
+                .or(raw.stroke),
             filled: raw.filled,
             stroked: raw.stroked,
             linewidth: raw.linewidth,

@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 boxselect = { path = "../boxselect", features = ["serde", "pdf"] }
 js-sys = "0.3"
-pageful = { version = "0.1.0", path = "../../../pageful", default-features = false, features = ["pdf"] }
+pageful = { version = "0.1.0", default-features = false, features = ["pdf"] }
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = "=0.2.130"

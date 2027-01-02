@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "boxselect"
-version = "0.1.0"
+version = "0.2.0"
 description = "Provider-agnostic 2D document selector and directional region engine (Rust core with Python and WASM bindings)."
 readme = "README.md"
 license = { file = "LICENSE" }

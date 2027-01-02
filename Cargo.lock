@@ -64,7 +64,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "boxselect"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pageful",
  "regex",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "boxselect-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "boxselect",
  "pageful",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "boxselect-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "boxselect",
  "js-sys",
@@ -535,6 +535,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "pageful"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d06c8215fd7952a50b66fd4c1f945ad294bf229665c84b0132d3b1fc882706d"
 dependencies = [
  "hayro",
  "hayro-font",

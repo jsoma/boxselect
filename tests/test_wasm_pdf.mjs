@@ -142,6 +142,38 @@ assert.equal(areaImg.height, 50);
 assert.deepEqual(Array.from(areaImg.png().slice(0, 8)), PNG_MAGIC);
 areaImg.free();
 
+// Float64Array bboxes returned by boxselect work directly in both `renderArea` and `selectIn` (#29217)
+assert.ok(idMatch.bbox instanceof Float64Array);
+assert.ok(rightRegion.bbox instanceof Float64Array);
+assert.ok(page.bbox instanceof Float64Array);
+
+const hitAreaImg = page.renderArea(idMatch.bbox, 72);
+assert.ok(hitAreaImg.width > 0 && hitAreaImg.height > 0);
+assert.deepEqual(Array.from(hitAreaImg.png().slice(0, 8)), PNG_MAGIC);
+hitAreaImg.free();
+
+const regAreaImg = page.renderArea(rightRegion.bbox, 72);
+assert.ok(regAreaImg.width > 0 && regAreaImg.height > 0);
+regAreaImg.free();
+
+const pageAreaImg = page.renderArea(page.bbox, 72);
+assert.equal(pageAreaImg.width, fullImg.width);
+assert.equal(pageAreaImg.height, fullImg.height);
+pageAreaImg.free();
+
+const inHits = Array.from(page.selectIn(rightRegion.bbox, "text"));
+assert.ok(inHits.includes(countMatch.index));
+
+for (const bad of [
+  new Float64Array([0, 0, 10]),
+  new Float64Array([0, 0, 10, 10, 20]),
+  new Float64Array([20, 0, 10, 10]),
+  new Float64Array([Number.NaN, 0, 10, 10]),
+]) {
+  assert.throws(() => page.renderArea(bad, 72), (e) => e instanceof Error && e.code === "invalid_bbox");
+  assert.throws(() => page.selectIn(bad, "text"), (e) => e instanceof Error && e.code === "invalid_bbox");
+}
+
 const matchImg = idMatch.render(72);
 assert.deepEqual(Array.from(matchImg.png().slice(0, 8)), PNG_MAGIC);
 matchImg.free();

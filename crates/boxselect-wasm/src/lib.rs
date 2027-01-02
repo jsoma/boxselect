@@ -23,6 +23,7 @@ use wasm_bindgen::prelude::*;
 const TS_TYPES: &str = r#"
 export type BBoxInput =
   | [number, number, number, number]
+  | Float64Array
   | { x0: number; top: number; x1: number; bottom: number };
 
 export type ColorInput =
@@ -707,8 +708,7 @@ impl Page {
         query: &str,
         overlap: Option<String>,
     ) -> Result<Vec<usize>, JsValue> {
-        let b: BBox = serde_wasm_bindgen::from_value(bbox.into())
-            .map_err(|e| js_typed_err("invalid_bbox", &e.to_string()))?;
+        let b = parse_bbox_js(bbox)?;
         let sel = Selector::parse(query).map_err(js_core_err)?;
         let ov = match overlap {
             Some(s) => Overlap::from_str(&s).map_err(js_core_err)?,
@@ -835,12 +835,27 @@ impl Page {
         bbox: JsBBoxInput,
         dpi: Option<f64>,
     ) -> Result<RenderedImage, JsValue> {
-        let b: BBox = serde_wasm_bindgen::from_value(bbox.into())
-            .map_err(|e| js_typed_err("invalid_bbox", &e.to_string()))?;
+        let b = parse_bbox_js(bbox)?;
         let d = validate_dpi(dpi)?;
         let image = self.page.render_area(b, d).map_err(js_core_err)?;
         Ok(RenderedImage { image })
     }
+}
+
+fn parse_bbox_js(bbox: JsBBoxInput) -> Result<BBox, JsValue> {
+    let val: JsValue = bbox.into();
+    if let Some(arr) = val.dyn_ref::<js_sys::Float64Array>() {
+        if arr.length() != 4 {
+            return Err(js_typed_err(
+                "invalid_bbox",
+                &format!("expected bbox with 4 coordinates, got {}", arr.length()),
+            ));
+        }
+        let mut coords = [0.0f64; 4];
+        arr.copy_to(&mut coords);
+        return BBox::new(coords[0], coords[1], coords[2], coords[3]).map_err(js_core_err);
+    }
+    serde_wasm_bindgen::from_value(val).map_err(|e| js_typed_err("invalid_bbox", &e.to_string()))
 }
 
 fn validate_dpi(dpi: Option<f64>) -> Result<f32, JsValue> {

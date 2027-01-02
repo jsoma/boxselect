@@ -102,7 +102,7 @@ pub(crate) fn has_reordering_slice(compound: &Compound) -> bool {
         .any(|p| matches!(p, Pseudo::Slice { step: Some(st), .. } if *st < 0))
 }
 
-fn eval_steps(
+pub(crate) fn eval_steps(
     steps: &[Compound],
     all_elements: &[Element],
     scope: &[usize],

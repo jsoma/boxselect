@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::color::parse_color;
@@ -224,6 +225,7 @@ pub fn page_from_pageful(page: pageful::Page, single_words: bool) -> Result<Page
 pub struct PdfDocument {
     doc: Arc<pageful::Document>,
     single_words: bool,
+    pages_loaded: Arc<AtomicUsize>,
 }
 
 impl PdfDocument {
@@ -232,6 +234,7 @@ impl PdfDocument {
         Self {
             doc: Arc::new(doc),
             single_words,
+            pages_loaded: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -245,6 +248,7 @@ impl PdfDocument {
         Ok(Self {
             doc: Arc::new(doc),
             single_words: options.words,
+            pages_loaded: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -258,6 +262,7 @@ impl PdfDocument {
         Ok(Self {
             doc: Arc::new(doc),
             single_words: options.words,
+            pages_loaded: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -273,6 +278,7 @@ impl PdfDocument {
         Ok(Self {
             doc: Arc::new(doc),
             single_words: options.words,
+            pages_loaded: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -281,10 +287,19 @@ impl PdfDocument {
         self.doc.page_count()
     }
 
+    /// Number of page loads performed through this document handle (for laziness verification).
+    #[doc(hidden)]
+    pub fn pages_loaded_count(&self) -> usize {
+        self.pages_loaded.load(Ordering::Relaxed)
+    }
+
     /// Read page *index* (0-based) as a [`Page`] with single words and rendering attached.
     pub fn page(&self, index: usize) -> Result<Page, Error> {
         let pf_page = self.doc.page(index).map_err(map_pageful_err)?;
-        page_from_pageful(pf_page, self.single_words)
+        self.pages_loaded.fetch_add(1, Ordering::Relaxed);
+        let mut page = page_from_pageful(pf_page, self.single_words)?;
+        page.page_index = Some(index);
+        Ok(page)
     }
 
     /// Iterate over every page in this document in order.

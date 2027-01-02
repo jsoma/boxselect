@@ -571,9 +571,12 @@ impl PyDocument {
     fn stack(&self, py: Python<'_>) -> PyResult<PyStackedPage> {
         let doc = self.doc.clone();
         let stacked = py.detach(move || doc.stack()).map_err(map_err)?;
-        Ok(PyStackedPage {
-            stacked: Arc::new(stacked),
-        })
+        Ok(PyStackedPage::from_core(stacked))
+    }
+
+    #[getter]
+    fn _pages_loaded(&self) -> usize {
+        self.doc.pages_loaded_count()
     }
 }
 
@@ -705,6 +708,11 @@ impl PyPage {
     #[getter]
     fn has_pdf(&self) -> bool {
         self.page.source_page().is_some()
+    }
+
+    #[getter]
+    fn page_index(&self) -> Option<usize> {
+        self.page.page_index()
     }
 
     fn source_parts<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
@@ -933,7 +941,7 @@ impl PyFlow {
                 let next = Flow::from_parts(vec![FlowPart {
                     page: Arc::clone(&rb.page),
                     region: rb.region.clone(),
-                    page_index: None,
+                    page_index: rb.page.page_index(),
                 }]);
                 flow = flow.concat(&next);
             } else if let Ok(d) = item.cast::<PyDocument>() {
@@ -1012,9 +1020,7 @@ impl PyFlow {
     fn stack(&self, py: Python<'_>) -> PyResult<PyStackedPage> {
         let flow = self.flow.clone();
         let stacked = py.detach(move || flow.stack()).map_err(map_err)?;
-        Ok(PyStackedPage {
-            stacked: Arc::new(stacked),
-        })
+        Ok(PyStackedPage::from_core(stacked))
     }
 
     fn locate(
@@ -1207,6 +1213,17 @@ impl PyFlowMatch {
 #[pyclass(name = "StackedPage")]
 struct PyStackedPage {
     stacked: Arc<StackedPage>,
+    page: Arc<Page>,
+}
+
+impl PyStackedPage {
+    fn from_core(stacked: StackedPage) -> Self {
+        let page = Arc::new(stacked.page.clone());
+        Self {
+            stacked: Arc::new(stacked),
+            page,
+        }
+    }
 }
 
 #[pymethods]
@@ -1320,13 +1337,96 @@ impl PyStackedPage {
 
     fn select_indices(&self, query: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
         let sel = resolve_selector(query)?;
-        self.stacked.page.select_indices(&sel).map_err(map_err)
+        self.page.select_indices(&sel).map_err(map_err)
     }
 
-    fn to_page(&self) -> PyPage {
-        PyPage {
-            page: Arc::new(self.stacked.page.clone()),
+    fn element_dict(&self, py: Python<'_>, index: usize) -> PyResult<Py<PyDict>> {
+        let el = self.page.elements.get(index).ok_or_else(|| {
+            PyIndexError::new_err(format!(
+                "element index {index} out of range (page has {} elements)",
+                self.page.elements.len()
+            ))
+        })?;
+        element_to_py_dict(py, el)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (direction, source_idx, *, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    fn direction_from_index(
+        &self,
+        direction: &str,
+        source_idx: isize,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<Option<PyRegion>> {
+        if source_idx < 0 || (source_idx as usize) >= self.page.elements.len() {
+            return Err(InvalidArgumentError::new_err(format!(
+                "source_idx {source_idx} out of range (page has {} elements)",
+                self.page.elements.len()
+            )));
         }
+        let dir = Direction::from_str(direction).map_err(map_err)?;
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let res = self
+            .page
+            .direction_from_index(dir, source_idx as usize, &opts)
+            .map_err(map_err)?;
+        Ok(res.map(|region| PyRegion {
+            page: Arc::clone(&self.page),
+            region,
+        }))
+    }
+
+    #[pyo3(signature = (index, dpi=144.0))]
+    fn render_element<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+        dpi: f32,
+    ) -> PyResult<(Bound<'py, PyBytes>, usize, usize, &'static str)> {
+        let stacked = Arc::clone(&self.stacked);
+        let image = py
+            .detach(move || stacked.render_element(index, dpi))
+            .map_err(map_err)?;
+        let mode = match image.format {
+            pageful::PixelFormat::Gray => "L",
+            pageful::PixelFormat::Rgb => "RGB",
+            pageful::PixelFormat::Rgba => "RGBA",
+        };
+        Ok((
+            PyBytes::new(py, &image.data),
+            image.width,
+            image.height,
+            mode,
+        ))
+    }
+
+    #[pyo3(signature = (index, dpi=144.0))]
+    fn render_element_png<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+        dpi: f32,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let stacked = Arc::clone(&self.stacked);
+        let png = py
+            .detach(move || {
+                let image = stacked.render_element(index, dpi)?;
+                image.to_png().map_err(|e| Error::Pdf(e.to_string()))
+            })
+            .map_err(map_err)?;
+        Ok(PyBytes::new(py, &png))
     }
 
     fn locate(&self, bbox: &Bound<'_, PyAny>) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {

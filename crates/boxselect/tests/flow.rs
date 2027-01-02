@@ -319,3 +319,289 @@ fn flow_multipage_pdf_queries_stack_and_render() {
         .expect("V-020");
     assert_eq!(first_on_tail.page_index(), Some(1));
 }
+
+#[cfg(feature = "pdf")]
+#[test]
+fn flow_laziness_page_index_and_stacked_render_regressions() {
+    use boxselect::{CrossSize, OpenOptions, PdfDocument};
+
+    let pdf_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multipage.pdf");
+    let doc = PdfDocument::open(&pdf_path, &OpenOptions::default()).unwrap();
+    assert_eq!(doc.pages_loaded_count(), 0);
+
+    // Building lazy slices, margins, and crops loads 0 pages
+    let body = doc.pages_range(0, 3).margins(50.0, 50.0, 0.0, 0.0).unwrap();
+    let _cropped = body.crop(BBox::new(0.0, 50.0, 612.0, 700.0).unwrap());
+    assert_eq!(doc.pages_loaded_count(), 0);
+
+    // Streaming find stopping on page 0 loads exactly 1 page
+    let hit = body
+        .find(&Selector::parse(r#"text:contains("Violations Table")"#).unwrap())
+        .unwrap()
+        .expect("Violations Table");
+    assert_eq!(doc.pages_loaded_count(), 1);
+
+    // Open-ended below() (both Full and Element cross_size) loads 0 additional pages
+    let below_full = hit.below(&RegionOptions::default()).unwrap();
+    assert_eq!(below_full.len(), 3);
+    assert_eq!(doc.pages_loaded_count(), 1);
+    let below_el = hit
+        .below(&RegionOptions {
+            cross_size: Some(CrossSize::Element),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(below_el.len(), 3);
+    assert_eq!(doc.pages_loaded_count(), 1);
+
+    // locate() for a box on page 0 stops before loading pages 1 and 2
+    let before_locate = doc.pages_loaded_count();
+    let loc = body
+        .locate(BBox::new(50.0, 10.0, 200.0, 40.0).unwrap())
+        .unwrap();
+    assert_eq!(loc.len(), 1);
+    assert_eq!(loc[0].page_index, Some(0));
+    assert_eq!(doc.pages_loaded_count(), before_locate + 1);
+
+    // Joining explicit PDF pages preserves their true page_index
+    let p1 = Arc::new(doc.page(1).unwrap());
+    let p2 = Arc::new(doc.page(2).unwrap());
+    let joined = Flow::from_pages(vec![p1, p2]);
+    let app = joined
+        .find(&Selector::parse(r#"text:contains("Appendix A")"#).unwrap())
+        .unwrap()
+        .expect("Appendix A");
+    assert_eq!(app.page_index(), Some(2));
+    assert_eq!(app.segment_index(), 1);
+
+    // Standalone element-only pages report page_index = None (not misleading 0)
+    let plain = Arc::new(
+        Page::new(
+            vec![Element::text(BBox::new(0.0, 0.0, 50.0, 12.0).unwrap(), "Plain")],
+            Some(100.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let plain_hit = Flow::from_pages(vec![plain])
+        .find(&Selector::parse("text").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(plain_hit.page_index(), None);
+
+    // StackedPage::render_element renders an element on page 1 cleanly
+    let stacked = body.stack().unwrap();
+    let v22_idx = stacked
+        .page
+        .select_indices(&Selector::parse(r#"text:contains("V-022")"#).unwrap())
+        .unwrap()[0];
+    let img = stacked.render_element(v22_idx, 72.0).unwrap();
+    assert!(img.width > 0 && img.height > 0);
+
+    // Streaming `:first` / `:limit(n)` / `:nth(k)` does not load later pages
+    let doc2 = PdfDocument::open(&pdf_path, &OpenOptions::default()).unwrap();
+    let b2 = doc2.margins(50.0, 50.0, 0.0, 0.0).unwrap();
+    let first_v = b2
+        .find(&Selector::parse(r#"text:starts-with("V-"):first"#).unwrap())
+        .unwrap()
+        .expect("first V-");
+    assert_eq!(first_v.page_index(), Some(0));
+    assert_eq!(doc2.pages_loaded_count(), 1);
+    let top3 = b2
+        .find_all(&Selector::parse(r#"text:starts-with("V-"):limit(3)"#).unwrap())
+        .unwrap();
+    assert_eq!(top3.len(), 3);
+    assert_eq!(doc2.pages_loaded_count(), 2);
+
+    // StackedPage PDF lines exclude boundary rule when include_endpoint=false (#29363 blocker 3)
+    let hdr = body
+        .find(&Selector::parse(r#"text:contains("Violations Table")"#).unwrap())
+        .unwrap()
+        .unwrap();
+    let to_rule = hdr
+        .below(&RegionOptions {
+            until: Some(Selector::parse("line").unwrap()),
+            include_source: false,
+            include_endpoint: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let st_to_rule = to_rule.stack().unwrap();
+    assert_eq!(
+        st_to_rule
+            .find_all(&Selector::parse("line").unwrap())
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(st_to_rule.lines().unwrap().len(), 0);
+}
+
+#[test]
+fn flow_gemini_review_parity_and_cross_page_geometry_regressions() {
+    // Blocker 1 (#29363): `>` evaluates per container matching single-page Page semantics
+    let mut r1_a = Element::text(BBox::new(15.0, 15.0, 60.0, 25.0).unwrap(), "R1-A");
+    r1_a.size = Some(10.0);
+    let mut r1_b = Element::text(BBox::new(15.0, 30.0, 60.0, 44.0).unwrap(), "R1-B");
+    r1_b.size = Some(14.0);
+    let mut r2_a = Element::text(BBox::new(15.0, 115.0, 60.0, 131.0).unwrap(), "R2-A");
+    r2_a.size = Some(16.0);
+    let mut r2_b = Element::text(BBox::new(15.0, 135.0, 60.0, 155.0).unwrap(), "R2-B");
+    r2_b.size = Some(20.0);
+    let p_rects = Arc::new(
+        Page::new(
+            vec![
+                Element::new(Kind::Rect, BBox::new(10.0, 10.0, 100.0, 60.0).unwrap()),
+                r1_a,
+                r1_b,
+                Element::new(Kind::Rect, BBox::new(10.0, 110.0, 100.0, 160.0).unwrap()),
+                r2_a,
+                r2_b,
+            ],
+            Some(200.0),
+            Some(200.0),
+        )
+        .unwrap(),
+    );
+    let f_rects = Flow::from_pages(vec![Arc::clone(&p_rects)]);
+    for q in ["rect > text:first", "rect > text[size=max()]"] {
+        let sel = Selector::parse(q).unwrap();
+        let page_texts: Vec<String> = p_rects
+            .find_all(&sel)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.element().text.clone().unwrap())
+            .collect();
+        let flow_texts: Vec<String> = f_rects
+            .find_all(&sel)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.element().text.clone().unwrap())
+            .collect();
+        assert_eq!(flow_texts, page_texts, "parity mismatch for {q}");
+    }
+
+    // Blocker 2 (#29363): cross-page until="line" catches wide rules under cross_size="element"
+    // and respects opts.offset when include_endpoint=false
+    let wp0 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(20.0, 10.0, 80.0, 22.0).unwrap(), "Anchor"),
+                Element::text(BBox::new(20.0, 50.0, 80.0, 62.0).unwrap(), "Val0"),
+            ],
+            Some(600.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let wp1 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(20.0, 10.0, 80.0, 22.0).unwrap(), "Val1"),
+                Element::text(BBox::new(20.0, 42.0, 80.0, 48.0).unwrap(), "NearRule"),
+                Element::new(Kind::Line, BBox::new(0.0, 50.0, 600.0, 50.0).unwrap()),
+                Element::text(BBox::new(20.0, 70.0, 80.0, 82.0).unwrap(), "AfterRule"),
+            ],
+            Some(600.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let wf = Flow::from_pages(vec![wp0, wp1]);
+    let w_anchor = wf
+        .find(&Selector::parse(r#"text:contains("Anchor")"#).unwrap())
+        .unwrap()
+        .unwrap();
+    let w_below = w_anchor
+        .below(&RegionOptions {
+            until: Some(Selector::parse("line").unwrap()),
+            cross_size: Some(CrossSize::Element),
+            include_source: false,
+            include_endpoint: false,
+            offset: 10.0,
+            ..Default::default()
+        })
+        .unwrap();
+    let w_texts: Vec<String> = w_below
+        .find_all(&Selector::parse("text").unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|m| m.element().text.clone().unwrap())
+        .collect();
+    assert_eq!(w_texts, vec!["Val0", "Val1"]);
+
+    // Blocker 4 (#29363): cross-page size measures from host far edge regardless of include_source
+    let sp0 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(10.0, 60.0, 90.0, 80.0).unwrap(), "Anchor"),
+                Element::text(BBox::new(10.0, 85.0, 90.0, 95.0).unwrap(), "P0-Tail"),
+            ],
+            Some(200.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let sp1 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(10.0, 5.0, 90.0, 15.0).unwrap(), "P1-Near"),
+                Element::text(BBox::new(10.0, 40.0, 90.0, 50.0).unwrap(), "P1-Far"),
+            ],
+            Some(200.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let sf = Flow::from_pages(vec![sp0, sp1]);
+    let s_anchor = sf
+        .find(&Selector::parse(r#"text:contains("Anchor")"#).unwrap())
+        .unwrap()
+        .unwrap();
+    let s_inc = s_anchor
+        .below(&RegionOptions {
+            size: Some(40.0),
+            include_source: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let s_inc_texts: Vec<String> = s_inc
+        .find_all(&Selector::parse("text").unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|m| m.element().text.clone().unwrap())
+        .collect();
+    assert_eq!(s_inc_texts, vec!["Anchor", "P0-Tail", "P1-Near"]);
+
+    // Non-blocking note: until at y=0 on page 2 with include_endpoint=false skips 0-height part
+    let zp0 = Arc::new(
+        Page::new(
+            vec![Element::text(BBox::new(10.0, 20.0, 90.0, 32.0).unwrap(), "Start")],
+            Some(200.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let zp1 = Arc::new(
+        Page::new(
+            vec![Element::text(BBox::new(10.0, 0.0, 90.0, 12.0).unwrap(), "StopAtTop")],
+            Some(200.0),
+            Some(100.0),
+        )
+        .unwrap(),
+    );
+    let zf = Flow::from_pages(vec![zp0, zp1]);
+    let z_below = zf
+        .find(&Selector::parse(r#"text:contains("Start")"#).unwrap())
+        .unwrap()
+        .unwrap()
+        .below(&RegionOptions {
+            until: Some(Selector::parse(r#"text:contains("StopAtTop")"#).unwrap()),
+            include_source: false,
+            include_endpoint: false,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(z_below.len(), 1);
+}

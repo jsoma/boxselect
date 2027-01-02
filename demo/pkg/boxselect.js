@@ -879,6 +879,13 @@ export class Page {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * @returns {number | undefined}
+     */
+    get pageIndex() {
+        const ret = wasm.page_pageIndex(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
      * @returns {PdfPicture[] | undefined}
      */
     get pictures() {

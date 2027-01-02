@@ -88,6 +88,100 @@ def test_python_flow_concat_crop_and_operators():
     with pytest.raises(boxselect.InvalidArgumentError):
         f.margins(top=-10)
 
+    # Standalone element-only pages report page_index=None (not misleading 0)
+    assert f.find('text:contains("Body 1")').page_index is None
+
+    # __add__ returns NotImplemented for unknown types so __radd__ works
+    class RightSentinel:
+        def __radd__(self, left):
+            return ("radd", type(left).__name__)
+
+    assert (p0 + RightSentinel()) == ("radd", "Page")
+    assert (top_reg + RightSentinel()) == ("radd", "Region")
+    assert (f + RightSentinel()) == ("radd", "Flow")
+    with pytest.raises(TypeError):
+        _ = f + 123  # type: ignore[operator]
+
+
+def test_multipage_pdf_laziness_page_index_doc_add_and_stacked_render():
+    with boxselect.open(MULTIPAGE_PDF) as pdf:
+        # Laziness: slice + margins load 0 pages; find on p0 loads 1; open-ended below() loads 0 more
+        assert pdf._doc._pages_loaded == 0
+        body = pdf.margins(top=50, bottom=50)
+        assert pdf._doc._pages_loaded == 0
+        heading = body.find('text:contains("Violations Table")')
+        assert heading is not None
+        assert pdf._doc._pages_loaded == 1
+        open_below = heading.below()
+        assert len(open_below) == 3
+        assert pdf._doc._pages_loaded == 1
+        el_below = heading.below(cross_size="element")
+        assert len(el_below) == 3
+        assert pdf._doc._pages_loaded == 1
+
+        # locate() on page 0 stops before loading pages 1 and 2
+        before = pdf._doc._pages_loaded
+        loc = body.locate((50.0, 10.0, 200.0, 40.0))
+        assert len(loc) == 1
+        assert pdf._doc._pages_loaded == before + 1
+
+        # page_index preserved across +, Flow([...]), and Region concatenation
+        joined = pdf[1] + pdf[2]
+        app = joined.find('text:contains("Appendix A")')
+        assert app is not None
+        assert app.page_index == 2
+        assert app.segment_index == 1
+
+        from_list = boxselect.Flow([pdf[2]])
+        assert from_list.find('text:contains("Appendix A")').page_index == 2
+
+        # Document + x and x + Document both work; unknown returns NotImplemented
+        assert len(pdf + pdf[0]) == 4
+        assert len(pdf[0] + pdf) == 4
+        assert len(pdf + pdf[1:]) == 5
+
+        class RightSentinel:
+            def __radd__(self, left):
+                return ("radd", type(left).__name__)
+
+        assert (pdf + RightSentinel()) == ("radd", "Document")
+
+        # Matches and Regions from StackedPage.find() retain PDF source and rendering
+        table_flow = heading.below(
+            until='text:contains("End of Violations")',
+            include_source=False,
+            include_endpoint=False,
+        )
+        st = table_flow.stack()
+        m_v22 = st.find('text:contains("V-022")')
+        assert m_v22 is not None
+        m_img = m_v22.render(dpi=72)
+        if isinstance(m_img, memoryview):
+            assert m_img.shape[0] > 0 and m_img.shape[1] > 0
+        else:
+            assert m_img.width > 0 and m_img.height > 0
+        assert m_v22.render_png(dpi=72)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        m_v01 = st.find('text:contains("V-001")')
+        assert m_v01 is not None
+        sub_reg = m_v01.below(until='text:contains("V-022")')
+        sub_img = sub_reg.render(dpi=72)
+        if isinstance(sub_img, memoryview):
+            assert sub_img.shape[0] > 0 and sub_img.shape[1] > 0
+        else:
+            assert sub_img.width > 0 and sub_img.height > 0
+        assert sub_reg.page is st
+        assert sub_reg.page.chars is not None and len(sub_reg.page.chars) > 0
+
+        # FlowMatch.element copies attrs and exposes Match-parity dict helpers & direction_region
+        el1 = heading.element
+        el1["attrs"]["mutated"] = True
+        assert "mutated" not in heading.attrs
+        assert heading["text"] == "Violations Table"
+        assert heading.get("text") == "Violations Table"
+        assert "text" in heading
+        assert len(heading.direction_region("below")) == 3
+
 
 def test_multipage_pdf_flow_slicing_navigation_and_stack():
     with boxselect.open(MULTIPAGE_PDF) as pdf:

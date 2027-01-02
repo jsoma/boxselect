@@ -145,6 +145,52 @@ assert.equal(seamImg.height, 60);
 assert.deepEqual(Array.from(seamImg.png().slice(0, 8)), PNG_MAGIC);
 seamImg.free();
 
+// StackedPage.find() preserves PDF rendering on both Match and derived Region (#29360)
+const stV22 = stacked.find('text:contains("V-022")');
+assert.ok(stV22);
+const stV22Img = stV22.render(72);
+assert.ok(stV22Img.width > 0 && stV22Img.height > 0);
+assert.deepEqual(Array.from(stV22Img.png().slice(0, 8)), PNG_MAGIC);
+stV22Img.free();
+stV22.free();
+
+const stV01 = stacked.find('text:contains("V-001")');
+assert.ok(stV01);
+const stBelow = stV01.below({ until: 'text:contains("V-022")' });
+const stBelowImg = stBelow.render(72);
+assert.ok(stBelowImg.width > 0 && stBelowImg.height > 0);
+assert.deepEqual(Array.from(stBelowImg.png().slice(0, 8)), PNG_MAGIC);
+stBelowImg.free();
+stBelow.free();
+stV01.free();
+
+// pageIndex preserved across toFlow / concatPage for PDF pages, undefined for element-only
+const p1 = doc.page(1);
+const p2 = doc.page(2);
+assert.equal(p2.pageIndex, 2);
+const joinedFlow = p1.toFlow().concatPage(p2);
+const joinedApp = joinedFlow.find('text:contains("Appendix A")');
+assert.ok(joinedApp);
+assert.equal(joinedApp.pageIndex, 2);
+assert.equal(joinedApp.segmentIndex, 1);
+joinedApp.free();
+joinedFlow.free();
+p1.free();
+p2.free();
+
+const plain = boxselect.Page.fromElements(
+  [{ kind: "text", bbox: [0, 0, 50, 12], text: "Plain" }],
+  100,
+  100
+);
+const plainFlow = plain.toFlow();
+const plainHit = plainFlow.find("text");
+assert.ok(plainHit);
+assert.equal(plainHit.pageIndex, undefined);
+plainHit.free();
+plainFlow.free();
+plain.free();
+
 for (const r of parts) r.free();
 stacked.free();
 tableFlow.free();

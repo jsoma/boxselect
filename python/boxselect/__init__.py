@@ -370,7 +370,9 @@ class Region:
         """Render this region's bounding box as PNG bytes at *dpi* pixels per inch."""
         return self._page.render_png(dpi, area=self.bbox)
 
-    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+    def __add__(self, other: Any) -> Flow:
+        if not isinstance(other, (Flow, Page, Region, Document)):
+            return NotImplemented
         return Flow([self, other])
 
 
@@ -421,6 +423,10 @@ class Page:
     @property
     def height(self) -> float:
         return self._inner.height
+
+    @property
+    def page_index(self) -> Optional[int]:
+        return self._inner.page_index
 
     @property
     def bbox(self) -> Tuple[float, float, float, float]:
@@ -558,7 +564,9 @@ class Page:
         )
         return Region(res, self) if res is not None else None
 
-    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+    def __add__(self, other: Any) -> Flow:
+        if not isinstance(other, (Flow, Page, Region, Document)):
+            return NotImplemented
         return Flow([self, other])
 
 
@@ -608,7 +616,9 @@ class FlowMatch:
 
     @property
     def element(self) -> Dict[str, Any]:
-        return dict(self._snapshot)
+        snap = dict(self._snapshot)
+        snap["attrs"] = dict(snap["attrs"])
+        return snap
 
     @property
     def kind(self) -> str:
@@ -673,6 +683,63 @@ class FlowMatch:
     @property
     def attrs(self) -> Dict[str, Any]:
         return dict(self._snapshot["attrs"])
+
+    def __getitem__(self, key: str) -> Any:
+        if key == "attrs":
+            return dict(self._snapshot["attrs"])
+        return self._snapshot[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key == "attrs":
+            return dict(self._snapshot["attrs"])
+        return self._snapshot.get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._snapshot
+
+    def keys(self) -> Any:
+        return self._snapshot.keys()
+
+    def values(self) -> Any:
+        return self.element.values()
+
+    def items(self) -> Any:
+        return self.element.items()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._snapshot)
+
+    def direction_region(
+        self,
+        direction: str,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Union[Flow, Region]:
+        d = direction.strip().lower()
+        kwargs: Dict[str, Any] = dict(
+            until=until,
+            size=size,
+            cross_size=cross_size,
+            include_source=include_source,
+            include_endpoint=include_endpoint,
+            offset=offset,
+        )
+        if d == "below":
+            return self.below(**kwargs)
+        if d == "above":
+            return self.above(**kwargs)
+        if d == "left":
+            return self.left(**kwargs)
+        if d == "right":
+            return self.right(**kwargs)
+        raise InvalidArgumentError(
+            f"invalid direction {direction!r}; expected 'below', 'above', 'left', or 'right'"
+        )
 
     def below(
         self,
@@ -791,7 +858,6 @@ class StackedPage:
         self._inner = inner
         self.original: Any = None
         self._source_parts_cache: Optional[tuple] = None
-        self._page_cache: Optional[Page] = None
 
     def _source_parts(self) -> Optional[tuple]:
         if not self._inner.has_pdf:
@@ -802,11 +868,6 @@ class StackedPage:
                 return None
             self._source_parts_cache = _unpack_source_parts(raw)
         return self._source_parts_cache
-
-    def _as_page(self) -> Page:
-        if self._page_cache is None:
-            self._page_cache = Page._from_core(self._inner.to_page())
-        return self._page_cache
 
     @property
     def width(self) -> float:
@@ -861,10 +922,36 @@ class StackedPage:
         return list(self._inner.select_indices(_unwrap_query(query)))
 
     def find(self, query: QueryLike) -> Optional[Match]:
-        return self._as_page().find(query)
+        hits = self.select_indices(query)
+        return Match(self, hits[0]) if hits else None  # type: ignore[arg-type]
 
     def find_all(self, query: QueryLike) -> List[Match]:
-        return self._as_page().find_all(query)
+        return [Match(self, i) for i in self.select_indices(query)]  # type: ignore[arg-type]
+
+    def direction_from_index(
+        self,
+        direction: str,
+        source_idx: int,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Optional[Region]:
+        until_arg = _unwrap_query(until) if until is not None else None
+        res = self._inner.direction_from_index(
+            direction,
+            source_idx,
+            until=until_arg,
+            size=size,
+            cross_size=cross_size,
+            include_source=include_source,
+            include_endpoint=include_endpoint,
+            offset=offset,
+        )
+        return Region(res, self) if res is not None else None  # type: ignore[arg-type]
 
     def render(
         self,
@@ -884,6 +971,13 @@ class StackedPage:
     ) -> bytes:
         area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
         return bytes(self._inner.render_png(float(dpi), area=area_arg))
+
+    def _render_element(self, index: int, dpi: float) -> Any:
+        data, width, height, mode = self._inner.render_element(index, dpi)
+        return Page._wrap_rendered(data, width, height, mode)
+
+    def _render_element_png(self, index: int, dpi: float) -> bytes:
+        return bytes(self._inner.render_element_png(index, dpi))
 
     def locate(self, bbox: Union[Sequence[float], Dict[str, float]]) -> List[Region]:
         """Map *bbox* in stacked coordinates back to physical :class:`Region` part(s)."""
@@ -910,7 +1004,9 @@ class Flow:
     def __len__(self) -> int:
         return len(self._inner)
 
-    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+    def __add__(self, other: Any) -> Flow:
+        if not isinstance(other, (Flow, Page, Region, Document)):
+            return NotImplemented
         other_flow = other if isinstance(other, Flow) else Flow([other])
         return Flow._from_core(self._inner.concat(other_flow._inner))
 

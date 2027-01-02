@@ -525,6 +525,7 @@ pub struct Page {
     pub elements: Vec<Element>,
     pub width: f64,
     pub height: f64,
+    pub(crate) page_index: Option<usize>,
     #[cfg(feature = "pdf")]
     pub(crate) source: Option<Arc<pageful::Page>>,
 }
@@ -562,9 +563,16 @@ impl Page {
             elements,
             width: w,
             height: h,
+            page_index: None,
             #[cfg(feature = "pdf")]
             source: None,
         })
+    }
+
+    /// 0-based page index when this page was opened from a [`PdfDocument`](crate::PdfDocument),
+    /// or `None` for standalone element-only pages.
+    pub fn page_index(&self) -> Option<usize> {
+        self.page_index
     }
 
     pub fn bounds(&self) -> BBox {

@@ -368,6 +368,13 @@ class Document:
         """Map a stacked-page bounding box back to physical :class:`boxselect.Region` part(s)."""
         return self.pages().locate(bbox)
 
+    def __add__(self, other: Any) -> Any:
+        from boxselect import Flow, Page, Region
+
+        if not isinstance(other, (Flow, Page, Region, Document)):
+            return NotImplemented
+        return Flow([self, other])
+
     def __iter__(self) -> Iterator[Any]:
         return (self.page(i) for i in range(len(self)))
 

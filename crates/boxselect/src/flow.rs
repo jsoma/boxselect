@@ -13,9 +13,9 @@ use std::sync::Arc;
 use crate::ast::{AttrOp, AttrValue, Branch, Clause, Compound, Pseudo, Selector};
 use crate::error::Error;
 use crate::eval::{
-    apply_python_slice, compute_aggregate_refs, eval_branch, has_ocr_pseudo, has_reordering_slice,
-    is_origin_coord_field, match_attribute, resolve_bool_field, select_indices_in_scope_unchecked,
-    shared_ref_text_height,
+    apply_python_slice, compute_aggregate_refs, eval_branch, eval_steps, has_ocr_pseudo,
+    has_reordering_slice, is_origin_coord_field, match_attribute, resolve_bool_field,
+    select_indices_in_scope_unchecked, shared_ref_text_height,
 };
 use crate::fuzzy::ocr_score;
 use crate::geometry::{BBox, Element, Kind, Overlap};
@@ -68,6 +68,10 @@ enum CropOp {
         right: f64,
     },
     Crop(BBox),
+    CropX {
+        rel_x0: f64,
+        rel_x1: f64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -78,12 +82,7 @@ struct FlowSegment {
 }
 
 impl FlowSegment {
-    fn resolve(&self) -> Result<FlowPart, Error> {
-        let page = match &self.source {
-            SegmentSource::Loaded(p) => Arc::clone(p),
-            #[cfg(feature = "pdf")]
-            SegmentSource::Lazy { doc, page_index } => Arc::new(doc.page(*page_index)?),
-        };
+    fn resolve_region(&self, page: &Page) -> Result<Region, Error> {
         let mut region = Region::from_bbox_with_edges(
             BBox::new(0.0, 0.0, page.width, page.height)?,
             EdgeInclusivity::CLOSED,
@@ -91,6 +90,16 @@ impl FlowSegment {
         for op in &self.crops {
             region = apply_crop_op(&region, op)?;
         }
+        Ok(region)
+    }
+
+    fn resolve(&self) -> Result<FlowPart, Error> {
+        let page = match &self.source {
+            SegmentSource::Loaded(p) => Arc::clone(p),
+            #[cfg(feature = "pdf")]
+            SegmentSource::Lazy { doc, page_index } => Arc::new(doc.page(*page_index)?),
+        };
+        let region = self.resolve_region(&page)?;
         Ok(FlowPart {
             page,
             region,
@@ -146,6 +155,20 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
             };
             Ok(Region::from_bbox_with_edges(BBox::new(x0, y0, x1, y1)?, edges))
         }
+        CropOp::CropX { rel_x0, rel_x1 } => {
+            let nx0 = (region.bbox.x0 + rel_x0).min(region.bbox.x1);
+            let nx1 = (region.bbox.x0 + rel_x1).min(region.bbox.x1).max(nx0);
+            let edges = EdgeInclusivity {
+                x0_inc: true,
+                x1_inc: true,
+                y0_inc: region.edges.y0_inc,
+                y1_inc: region.edges.y1_inc,
+            };
+            Ok(Region::from_bbox_with_edges(
+                BBox::new(nx0, region.bbox.top, nx1, region.bbox.bottom)?,
+                edges,
+            ))
+        }
     }
 }
 
@@ -153,42 +176,54 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
 /// selectors, directional navigation, margin trimming, concatenation, and stacked-page views.
 #[derive(Clone, Debug, Default)]
 pub struct Flow {
-    segments: Vec<FlowSegment>,
+    segments: Arc<Vec<FlowSegment>>,
 }
 
 impl Flow {
     /// Construct an empty flow.
     pub fn empty() -> Self {
         Self {
-            segments: Vec::new(),
+            segments: Arc::new(Vec::new()),
         }
     }
 
     /// Construct a flow from an ordered sequence of in-memory [`Page`] values.
+    ///
+    /// Preserves each page's PDF [`Page::page_index`] when available (`None` for standalone
+    /// element-only pages).
     pub fn from_pages(pages: Vec<Arc<Page>>) -> Self {
         let segments = pages
             .into_iter()
-            .enumerate()
-            .map(|(i, page)| FlowSegment {
-                source: SegmentSource::Loaded(page),
-                page_index: Some(i),
-                crops: Vec::new(),
+            .map(|page| {
+                let page_index = page.page_index();
+                FlowSegment {
+                    source: SegmentSource::Loaded(page),
+                    page_index,
+                    crops: Vec::new(),
+                }
             })
             .collect();
-        Self { segments }
+        Self {
+            segments: Arc::new(segments),
+        }
     }
 
     /// Construct a flow from explicit [`FlowPart`] segments.
     pub fn from_parts(parts: Vec<FlowPart>) -> Self {
         let segments = parts
             .into_iter()
-            .map(|part| FlowSegment {
-                source: SegmentSource::Loaded(part.page),
-                page_index: part.page_index,
-                crops: vec![CropOp::Region(part.region)],
+            .map(|part| {
+                let page_index = part.page_index.or_else(|| part.page.page_index());
+                FlowSegment {
+                    source: SegmentSource::Loaded(part.page),
+                    page_index,
+                    crops: vec![CropOp::Region(part.region)],
+                }
             })
             .collect();
-        Self { segments }
+        Self {
+            segments: Arc::new(segments),
+        }
     }
 
     /// Construct a lazy flow covering every page of a [`PdfDocument`].
@@ -218,7 +253,9 @@ impl Flow {
         } else {
             Vec::new()
         };
-        Self { segments }
+        Self {
+            segments: Arc::new(segments),
+        }
     }
 
     /// Number of segments in this flow.
@@ -236,7 +273,9 @@ impl Flow {
         let mut segments = Vec::with_capacity(self.segments.len() + other.segments.len());
         segments.extend(self.segments.iter().cloned());
         segments.extend(other.segments.iter().cloned());
-        Flow { segments }
+        Flow {
+            segments: Arc::new(segments),
+        }
     }
 
     /// Return a new [`Flow`] with non-negative margins trimmed off every segment lazily.
@@ -268,7 +307,9 @@ impl Flow {
                 seg
             })
             .collect();
-        Ok(Flow { segments })
+        Ok(Flow {
+            segments: Arc::new(segments),
+        })
     }
 
     /// Return a new [`Flow`] with every segment cropped to the intersection with *bbox* lazily.
@@ -282,13 +323,15 @@ impl Flow {
                 seg
             })
             .collect();
-        Flow { segments }
+        Flow {
+            segments: Arc::new(segments),
+        }
     }
 
     /// Materialize every segment into a [`FlowPart`].
     pub fn parts(&self) -> Result<Vec<FlowPart>, Error> {
         let mut out = Vec::with_capacity(self.segments.len());
-        for seg in &self.segments {
+        for seg in self.segments.iter() {
             out.push(seg.resolve()?);
         }
         Ok(out)
@@ -334,6 +377,19 @@ impl Flow {
                         }));
                     }
                 }
+            } else if let Some(hit) =
+                self.eval_branch_streaming_prefix(&selector.raw, branch, overlap, true)?
+            {
+                if let Some((seg_idx, elem_idx, page, page_index)) = hit.into_iter().next() {
+                    return Ok(Some(FlowMatch {
+                        page,
+                        page_index,
+                        index: elem_idx,
+                        flow: self.clone(),
+                        segment_index: seg_idx,
+                        scope_overlap: overlap,
+                    }));
+                }
             } else {
                 let hits = self.eval_branch_full_flow(branch, overlap)?;
                 if let Some(&(seg_idx, elem_idx)) = hits.first() {
@@ -366,25 +422,43 @@ impl Flow {
         if self.segments.is_empty() {
             return Ok(Vec::new());
         }
-        if selector.branches.len() == 1 && !branch_needs_full_flow(&selector.branches[0]) {
-            let mut out = Vec::new();
-            for (seg_idx, seg) in self.segments.iter().enumerate() {
-                let part = seg.resolve()?;
-                let hits = part
-                    .region
-                    .select_indices(&part.page.elements, selector, overlap)?;
-                for elem_idx in hits {
-                    out.push(FlowMatch {
-                        page: Arc::clone(&part.page),
-                        page_index: part.page_index,
+        if selector.branches.len() == 1 {
+            let branch = &selector.branches[0];
+            if !branch_needs_full_flow(branch) {
+                let mut out = Vec::new();
+                for (seg_idx, seg) in self.segments.iter().enumerate() {
+                    let part = seg.resolve()?;
+                    let hits = part
+                        .region
+                        .select_indices(&part.page.elements, selector, overlap)?;
+                    for elem_idx in hits {
+                        out.push(FlowMatch {
+                            page: Arc::clone(&part.page),
+                            page_index: part.page_index,
+                            index: elem_idx,
+                            flow: self.clone(),
+                            segment_index: seg_idx,
+                            scope_overlap: overlap,
+                        });
+                    }
+                }
+                return Ok(out);
+            }
+            if let Some(prefix_hits) =
+                self.eval_branch_streaming_prefix(&selector.raw, branch, overlap, false)?
+            {
+                return Ok(prefix_hits
+                    .into_iter()
+                    .map(|(seg_idx, elem_idx, page, page_index)| FlowMatch {
+                        page,
+                        page_index,
                         index: elem_idx,
                         flow: self.clone(),
                         segment_index: seg_idx,
                         scope_overlap: overlap,
-                    });
-                }
+                    })
+                    .collect());
             }
-            return Ok(out);
         }
 
         let mut ordered: Vec<(usize, usize)> = Vec::new();
@@ -406,6 +480,10 @@ impl Flow {
                     }
                 }
                 bh
+            } else if let Some(prefix_hits) =
+                self.eval_branch_streaming_prefix(&selector.raw, branch, overlap, false)?
+            {
+                prefix_hits.into_iter().map(|(s, i, _, _)| (s, i)).collect()
             } else {
                 self.eval_branch_full_flow(branch, overlap)?
             };
@@ -443,9 +521,24 @@ impl Flow {
     }
 
     /// Map a bounding box in stacked-page coordinates back to its physical `(page, region)` parts.
+    ///
+    /// Streams segments in reading order and stops once cumulative height passes `bbox.bottom`.
     pub fn locate(&self, bbox: BBox) -> Result<Vec<FlowPart>, Error> {
-        let parts = self.parts()?;
-        Ok(locate_in_parts(&parts, bbox))
+        let mut out = Vec::new();
+        let mut cum_y = 0.0;
+        for seg in self.segments.iter() {
+            if cum_y > bbox.bottom || (bbox.bottom > bbox.top && cum_y >= bbox.bottom) {
+                break;
+            }
+            let part = seg.resolve()?;
+            let seg_w = part.region.bbox.width().max(0.0);
+            let seg_h = part.region.bbox.height().max(0.0);
+            if let Some(hit) = locate_in_slot(&part, cum_y, seg_w, seg_h, bbox) {
+                out.push(hit);
+            }
+            cum_y += seg_h;
+        }
+        Ok(out)
     }
 
     fn resolve_segment(&self, index: usize) -> Result<FlowPart, Error> {
@@ -453,6 +546,78 @@ impl Flow {
             .get(index)
             .ok_or_else(|| Error::IndexOutOfRange(format!("segment index {index} out of range")))?
             .resolve()
+    }
+
+    /// Fast streaming path for single-step branches whose only flow-wide clause is a trailing
+    /// forward selector (`:first`, `:limit(n)`, or `:nth(k)` with `k >= 0`). Stops reading
+    /// segments as soon as enough matches have been collected.
+    #[allow(clippy::type_complexity)]
+    fn eval_branch_streaming_prefix(
+        &self,
+        raw: &str,
+        branch: &Branch,
+        overlap: Overlap,
+        first_only: bool,
+    ) -> Result<Option<Vec<(usize, usize, Arc<Page>, Option<usize>)>>, Error> {
+        if branch.steps.len() != 1 {
+            return Ok(None);
+        }
+        let step = &branch.steps[0];
+        let Some((last_clause, prefix_clauses)) = step.clauses.split_last() else {
+            return Ok(None);
+        };
+        enum ForwardTail {
+            First,
+            Limit(usize),
+            Nth(usize),
+        }
+        let tail = match last_clause {
+            Clause::Pseudo(Pseudo::First) => ForwardTail::First,
+            Clause::Pseudo(Pseudo::Limit(n)) => ForwardTail::Limit(*n),
+            Clause::Pseudo(Pseudo::Nth(k)) if *k >= 0 => ForwardTail::Nth(*k as usize),
+            _ => return Ok(None),
+        };
+        let prefix_compound = Compound {
+            element_type: step.element_type.clone(),
+            clauses: prefix_clauses.to_vec(),
+        };
+        if compound_needs_full_flow(&prefix_compound) {
+            return Ok(None);
+        }
+        let needed = match tail {
+            ForwardTail::First => 1,
+            ForwardTail::Limit(0) => return Ok(Some(Vec::new())),
+            ForwardTail::Limit(n) => if first_only { 1 } else { n },
+            ForwardTail::Nth(k) => k.saturating_add(1),
+        };
+        let prefix_sel = Selector {
+            raw: raw.to_string(),
+            branches: vec![Branch {
+                steps: vec![prefix_compound],
+            }],
+        };
+        let mut collected: Vec<(usize, usize, Arc<Page>, Option<usize>)> = Vec::new();
+        for (seg_idx, seg) in self.segments.iter().enumerate() {
+            let part = seg.resolve()?;
+            let hits = part
+                .region
+                .select_indices(&part.page.elements, &prefix_sel, overlap)?;
+            for elem_idx in hits {
+                collected.push((seg_idx, elem_idx, Arc::clone(&part.page), part.page_index));
+                if collected.len() >= needed {
+                    break;
+                }
+            }
+            if collected.len() >= needed {
+                break;
+            }
+        }
+        let out = match tail {
+            ForwardTail::First => collected.into_iter().take(1).collect(),
+            ForwardTail::Limit(n) => collected.into_iter().take(n).collect(),
+            ForwardTail::Nth(k) => collected.into_iter().nth(k).into_iter().collect(),
+        };
+        Ok(Some(out))
     }
 
     fn eval_branch_full_flow(
@@ -463,7 +628,7 @@ impl Flow {
         // Materialize lightweight per-segment element snapshots (dropping heavy pageful::Page
         // handles immediately after reading elements so peak memory stays bounded).
         let mut seg_data: Vec<SegEvalData> = Vec::with_capacity(self.segments.len());
-        for seg in &self.segments {
+        for seg in self.segments.iter() {
             let part = seg.resolve()?;
             let scope = part.region.member_indices(&part.page.elements, overlap);
             let ref_h = shared_ref_text_height(&part.page.elements);
@@ -510,7 +675,15 @@ fn compound_needs_full_flow(compound: &Compound) -> bool {
 }
 
 fn branch_needs_full_flow(branch: &Branch) -> bool {
-    branch.steps.iter().any(compound_needs_full_flow)
+    let Some((first, rest)) = branch.steps.split_first() else {
+        return false;
+    };
+    if compound_needs_full_flow(first) {
+        return true;
+    }
+    // Descendant steps (`A > B`) evaluate per container, so positional/aggregate clauses on `B`
+    // stay segment-local; only a terminal `:ocr` requires cross-flow score ranking.
+    rest.last().map(has_ocr_pseudo).unwrap_or(false)
 }
 
 fn eval_flow_steps(
@@ -533,76 +706,62 @@ fn eval_flow_steps(
     let terminal_is_ocr = steps.last().map(has_ocr_pseudo).unwrap_or(false);
     let terminal_reorders = steps.last().map(has_reordering_slice).unwrap_or(false);
 
-    // Group containers by segment and build each segment's child scope inside its containers.
+    // Evaluate descendant steps per container inside each container's own segment, matching
+    // single-page `eval_steps` semantics (`rect > text:first`, `rect > text[size=max()]`).
     let mut best_scores: HashMap<(usize, usize), Option<f64>> = HashMap::new();
     let mut ordered: Vec<(usize, usize)> = Vec::new();
 
-    if !steps[1..].iter().any(compound_needs_full_flow) {
-        // Purely segment-local tail steps: evaluate per container inside its segment.
-        for (seg_idx, c_idx, _) in containers {
-            let seg = &segs[seg_idx];
-            let seg_scope = scopes_override
-                .map(|s| s[seg_idx].as_slice())
-                .unwrap_or(seg.scope.as_slice());
-            let c_box = seg.elements[c_idx].bbox;
-            let child_scope: Vec<usize> = seg_scope
-                .iter()
-                .copied()
-                .filter(|&idx| idx != c_idx && c_box.contains_center(seg.elements[idx].bbox))
-                .collect();
-            if child_scope.is_empty() {
-                continue;
-            }
-            let sub_branch = Branch {
-                steps: steps[1..].to_vec(),
-            };
-            let sub_hits = eval_branch(&sub_branch, &seg.elements, &child_scope, &[c_idx])?;
-            for hit in sub_hits {
-                let key = (seg_idx, hit);
-                if best_scores.insert(key, None).is_none() {
-                    ordered.push(key);
-                }
-            }
-        }
-        if !terminal_reorders {
-            ordered.sort_unstable();
-        }
-        return Ok(ordered.into_iter().map(|(s, i)| (s, i, None)).collect());
-    }
-
-    // Tail step has flow-wide clauses (e.g. `rect > text:bold:first` or `rect > text[size=max()]`):
-    // collect all elements contained inside at least one matched container per segment, then evaluate
-    // the remaining steps globally across those child scopes.
-    let mut child_scopes: Vec<Vec<usize>> = vec![Vec::new(); segs.len()];
-    let mut per_seg_containers: HashMap<usize, Vec<usize>> = HashMap::new();
     for (seg_idx, c_idx, _) in containers {
-        per_seg_containers.entry(seg_idx).or_default().push(c_idx);
-    }
-    for (seg_idx, c_list) in per_seg_containers {
         let seg = &segs[seg_idx];
         let seg_scope = scopes_override
             .map(|s| s[seg_idx].as_slice())
             .unwrap_or(seg.scope.as_slice());
-        for &idx in seg_scope {
-            let b = seg.elements[idx].bbox;
-            if c_list
-                .iter()
-                .any(|&c_idx| c_idx != idx && seg.elements[c_idx].bbox.contains_center(b))
-            {
-                child_scopes[seg_idx].push(idx);
+        let c_box = seg.elements[c_idx].bbox;
+        let child_scope: Vec<usize> = seg_scope
+            .iter()
+            .copied()
+            .filter(|&idx| idx != c_idx && c_box.contains_center(seg.elements[idx].bbox))
+            .collect();
+        if child_scope.is_empty() {
+            continue;
+        }
+        let sub_hits = eval_steps(&steps[1..], &seg.elements, &child_scope, &[c_idx])?;
+        for (hit, score) in sub_hits {
+            let key = (seg_idx, hit);
+            match best_scores.get_mut(&key) {
+                Some(existing) => {
+                    if let (Some(new_s), Some(old_s)) = (score, *existing) {
+                        if new_s > old_s {
+                            *existing = Some(new_s);
+                        }
+                    } else if score.is_some() {
+                        *existing = score;
+                    }
+                }
+                None => {
+                    best_scores.insert(key, score);
+                    ordered.push(key);
+                }
             }
         }
     }
-    let res = eval_flow_steps(&steps[1..], segs, Some(&child_scopes))?;
-    if terminal_is_ocr || terminal_reorders {
-        Ok(res)
+
+    if terminal_is_ocr {
+        let mut ranked: Vec<(usize, usize, Option<f64>)> = ordered
+            .into_iter()
+            .map(|(s, i)| (s, i, best_scores[&(s, i)]))
+            .collect();
+        ranked.sort_by(|a, b| {
+            let sa = a.2.unwrap_or(0.0);
+            let sb = b.2.unwrap_or(0.0);
+            sb.total_cmp(&sa)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        Ok(ranked)
+    } else if terminal_reorders {
+        Ok(ordered.into_iter().map(|(s, i)| (s, i, None)).collect())
     } else {
-        for (s, i, sc) in res {
-            let key = (s, i);
-            if best_scores.insert(key, sc).is_none() {
-                ordered.push(key);
-            }
-        }
         ordered.sort_unstable();
         Ok(ordered.into_iter().map(|(s, i)| (s, i, None)).collect())
     }
@@ -1071,9 +1230,15 @@ impl FlowMatch {
     }
 
     fn horizontal_region(&self, dir: Direction, opts: &RegionOptions) -> Result<Region, Error> {
-        let seg_k = self.flow.resolve_segment(self.segment_index)?;
-        seg_k
-            .region
+        let seg_region = self
+            .flow
+            .segments
+            .get(self.segment_index)
+            .ok_or_else(|| {
+                Error::IndexOutOfRange(format!("segment index {} out of range", self.segment_index))
+            })?
+            .resolve_region(&self.page)?;
+        seg_region
             .direction_from_index_with_overlap(
                 &self.page.elements,
                 dir,
@@ -1101,9 +1266,15 @@ impl FlowMatch {
             }
         }
         let cross = opts.cross_size.unwrap_or(CrossSize::Full);
-        let seg_k = self.flow.resolve_segment(self.segment_index)?;
-        let first_region = seg_k
-            .region
+        let seg_k_region = self
+            .flow
+            .segments
+            .get(self.segment_index)
+            .ok_or_else(|| {
+                Error::IndexOutOfRange(format!("segment index {} out of range", self.segment_index))
+            })?
+            .resolve_region(&self.page)?;
+        let first_region = seg_k_region
             .direction_from_index_with_overlap(
                 &self.page.elements,
                 dir,
@@ -1115,54 +1286,69 @@ impl FlowMatch {
                 Error::InvalidArgument(format!("matched element {} has an invalid bbox", self.index))
             })?;
 
-        let mut parts: Vec<FlowPart> = vec![FlowPart {
-            page: Arc::clone(&self.page),
-            region: first_region.clone(),
+        let mut out_segments: Vec<FlowSegment> = vec![FlowSegment {
+            source: SegmentSource::Loaded(Arc::clone(&self.page)),
             page_index: self.page_index,
+            crops: vec![CropOp::Region(first_region.clone())],
         }];
 
         // Stopped at `until` endpoint inside the starting segment
         if first_region.endpoint_idx.is_some() {
-            return Ok(Flow::from_parts(parts));
+            return Ok(Flow {
+                segments: Arc::new(out_segments),
+            });
         }
 
         let hit_box = self.bbox();
+        // Match single-page `build_region` (`region.rs`): `size` is measured from the far edge
+        // of the anchor element (`hit_box.bottom` for Below, `hit_box.top` for Above), regardless
+        // of `include_source` or `offset`.
         let mut remaining_size: Option<f64> = if let Some(sz) = opts.size {
             let consumed = match dir {
                 Direction::Below => {
-                    let start_y = (if opts.include_source {
-                        hit_box.top
-                    } else {
-                        hit_box.bottom
-                    }) + opts.offset;
-                    (seg_k.region.bbox.bottom - start_y.max(seg_k.region.bbox.top)).max(0.0)
+                    (seg_k_region.bbox.bottom - hit_box.bottom.max(seg_k_region.bbox.top)).max(0.0)
                 }
                 Direction::Above => {
-                    let start_y = (if opts.include_source {
-                        hit_box.bottom
-                    } else {
-                        hit_box.top
-                    }) - opts.offset;
-                    (start_y.min(seg_k.region.bbox.bottom) - seg_k.region.bbox.top).max(0.0)
+                    (hit_box.top.min(seg_k_region.bbox.bottom) - seg_k_region.bbox.top).max(0.0)
                 }
                 _ => unreachable!(),
             };
             if sz <= consumed {
-                return Ok(Flow::from_parts(parts));
+                return Ok(Flow {
+                    segments: Arc::new(out_segments),
+                });
             }
             Some(sz - consumed)
         } else {
             None
         };
 
-        let rel_x0 = (hit_box.x0 - seg_k.region.bbox.x0).max(0.0);
-        let rel_x1 = (hit_box.x1 - seg_k.region.bbox.x0).max(rel_x0);
+        let rel_x0 = (hit_box.x0 - seg_k_region.bbox.x0).max(0.0);
+        let rel_x1 = (hit_box.x1 - seg_k_region.bbox.x0).max(rel_x0);
 
         let indices: Vec<usize> = match dir {
             Direction::Below => ((self.segment_index + 1)..self.flow.segments.len()).collect(),
             Direction::Above => (0..self.segment_index).rev().collect(),
             _ => unreachable!(),
         };
+
+        // Fast lazy path: with neither `until` nor `size`, keep every continuation segment lazy
+        // without parsing any later pages (attaching a lazy horizontal crop when cross_size=Element).
+        if opts.until.is_none() && remaining_size.is_none() {
+            for j in indices {
+                let mut seg = self.flow.segments[j].clone();
+                if matches!(cross, CrossSize::Element) {
+                    seg.crops.push(CropOp::CropX { rel_x0, rel_x1 });
+                }
+                out_segments.push(seg);
+            }
+            if matches!(dir, Direction::Above) {
+                out_segments.reverse();
+            }
+            return Ok(Flow {
+                segments: Arc::new(out_segments),
+            });
+        }
 
         for j in indices {
             if let Some(rem) = remaining_size {
@@ -1177,7 +1363,16 @@ impl FlowMatch {
                 CrossSize::Element => {
                     let nx0 = (sb.x0 + rel_x0).min(sb.x1);
                     let nx1 = (sb.x0 + rel_x1).min(sb.x1).max(nx0);
-                    (nx0, nx1, true, true)
+                    let zero_cross = nx0 == nx1;
+                    let mut c0_inc = true;
+                    let mut c1_inc = zero_cross;
+                    if nx0 <= sb.x0 {
+                        c0_inc &= seg_j.region.edges.x0_inc;
+                    }
+                    if nx1 >= sb.x1 {
+                        c1_inc &= seg_j.region.edges.x1_inc;
+                    }
+                    (nx0, nx1, c0_inc, c1_inc)
                 }
             };
 
@@ -1194,20 +1389,58 @@ impl FlowMatch {
                     x0_inc,
                     x1_inc,
                     y0_inc: seg_j.region.edges.y0_inc,
-                    y1_inc: seg_j.region.edges.y1_inc,
+                    y1_inc: if hits_size_cap && matches!(dir, Direction::Below) {
+                        false
+                    } else {
+                        seg_j.region.edges.y1_inc
+                    },
                 },
             );
 
             let mut stopped_at_until = false;
+            let mut skip_empty_part = false;
             let mut final_region = cand_region.clone();
 
             if let Some(until_sel) = &opts.until {
-                // Evaluate `until` within the candidate continuation box.
-                let hits = cand_region.select_indices(
-                    &seg_j.page.elements,
-                    until_sel,
-                    self.scope_overlap,
-                )?;
+                // Match single-page `build_region` (`region.rs`): allow elements whose center is
+                // inside the cross-axis strip PLUS wider perpendicular crossing rules (e.g. full-
+                // width table rules under `cross_size="element"`).
+                let seg_members = seg_j
+                    .region
+                    .member_indices(&seg_j.page.elements, self.scope_overlap);
+                let strip_candidates: Vec<usize> = seg_members
+                    .into_iter()
+                    .filter(|&idx| {
+                        let el = &seg_j.page.elements[idx];
+                        let eb = el.bbox;
+                        let primary_ok = match dir {
+                            Direction::Below => eb.top >= sb.top && eb.top <= cand_y1,
+                            Direction::Above => eb.bottom <= sb.bottom && eb.bottom >= cand_y0,
+                            _ => unreachable!(),
+                        };
+                        if !primary_ok {
+                            return false;
+                        }
+                        let cx = 0.5 * (eb.x0 + eb.x1);
+                        let center_in_cross = (if x0_inc { cx >= cx0 } else { cx > cx0 })
+                            && (if x1_inc { cx <= cx1 } else { cx < cx1 });
+                        if center_in_cross {
+                            return true;
+                        }
+                        (eb.top == eb.bottom && eb.x0 < cx1 && eb.x1 > cx0)
+                            || (el.kind == Kind::Line && eb.x0 <= cx0 && eb.x1 >= cx1)
+                    })
+                    .collect();
+
+                let hits = if strip_candidates.is_empty() {
+                    Vec::new()
+                } else {
+                    select_indices_in_scope_unchecked(
+                        until_sel,
+                        &seg_j.page.elements,
+                        &strip_candidates,
+                    )?
+                };
                 let best_endpoint = match dir {
                     Direction::Below => hits.into_iter().min_by(|&a, &b| {
                         seg_j.page.elements[a]
@@ -1230,20 +1463,38 @@ impl FlowMatch {
                     let eb = seg_j.page.elements[end_idx].bbox;
                     let (ry0, ry1, y0_inc, y1_inc) = match dir {
                         Direction::Below => {
-                            let y1 = if opts.include_endpoint {
-                                eb.bottom.min(cand_y1)
+                            let raw_y1 = if opts.include_endpoint {
+                                eb.bottom
                             } else {
-                                eb.top.min(cand_y1)
+                                eb.top - opts.offset
                             };
-                            (sb.top, y1.max(sb.top), seg_j.region.edges.y0_inc, opts.include_endpoint)
+                            let (y1, inc) = if raw_y1 <= cand_y1 {
+                                (raw_y1, opts.include_endpoint)
+                            } else {
+                                (cand_y1, false)
+                            };
+                            if y1 < sb.top || (y1 == sb.top && !(seg_j.region.edges.y0_inc && inc)) {
+                                skip_empty_part = true;
+                            }
+                            (sb.top, y1.max(sb.top), seg_j.region.edges.y0_inc, inc)
                         }
                         Direction::Above => {
-                            let y0 = if opts.include_endpoint {
-                                eb.top.max(cand_y0)
+                            let raw_y0 = if opts.include_endpoint {
+                                eb.top
                             } else {
-                                eb.bottom.max(cand_y0)
+                                eb.bottom + opts.offset
                             };
-                            (y0.min(sb.bottom), sb.bottom, opts.include_endpoint, seg_j.region.edges.y1_inc)
+                            let (y0, inc) = if raw_y0 >= cand_y0 {
+                                (raw_y0, opts.include_endpoint)
+                            } else {
+                                (cand_y0, false)
+                            };
+                            if y0 > sb.bottom
+                                || (y0 == sb.bottom && !(inc && seg_j.region.edges.y1_inc))
+                            {
+                                skip_empty_part = true;
+                            }
+                            (y0.min(sb.bottom), sb.bottom, inc, seg_j.region.edges.y1_inc)
                         }
                         _ => unreachable!(),
                     };
@@ -1261,11 +1512,26 @@ impl FlowMatch {
                 }
             }
 
-            parts.push(FlowPart {
-                page: seg_j.page,
-                region: final_region,
-                page_index: seg_j.page_index,
-            });
+            if !skip_empty_part {
+                if !stopped_at_until
+                    && !hits_size_cap
+                    && !matches!(self.flow.segments[j].source, SegmentSource::Loaded(_))
+                {
+                    // Keep full intermediate lazy PDF segments lazy so long multi-page scans drop
+                    // each page after checking `until`/`size` instead of pinning every page in RAM.
+                    let mut lazy_seg = self.flow.segments[j].clone();
+                    if matches!(cross, CrossSize::Element) {
+                        lazy_seg.crops.push(CropOp::CropX { rel_x0, rel_x1 });
+                    }
+                    out_segments.push(lazy_seg);
+                } else {
+                    out_segments.push(FlowSegment {
+                        source: SegmentSource::Loaded(seg_j.page),
+                        page_index: seg_j.page_index,
+                        crops: vec![CropOp::Region(final_region)],
+                    });
+                }
+            }
 
             if stopped_at_until || hits_size_cap {
                 break;
@@ -1276,9 +1542,11 @@ impl FlowMatch {
         }
 
         if matches!(dir, Direction::Above) {
-            parts.reverse();
+            out_segments.reverse();
         }
-        Ok(Flow::from_parts(parts))
+        Ok(Flow {
+            segments: Arc::new(out_segments),
+        })
     }
 }
 
@@ -1370,21 +1638,6 @@ fn locate_in_slot(
         region: Region::from_bbox_with_edges(phys, EdgeInclusivity::CLOSED),
         page_index: part.page_index,
     })
-}
-
-fn locate_in_parts(parts: &[FlowPart], bbox: BBox) -> Vec<FlowPart> {
-    let mut out = Vec::new();
-    let mut cum_y = 0.0;
-    for part in parts {
-        let seg = part.region.bbox;
-        let seg_w = seg.width().max(0.0);
-        let seg_h = seg.height().max(0.0);
-        if let Some(hit) = locate_in_slot(part, cum_y, seg_w, seg_h, bbox) {
-            out.push(hit);
-        }
-        cum_y += seg_h;
-    }
-    out
 }
 
 impl StackedPage {
@@ -1511,6 +1764,9 @@ impl StackedPage {
                         let Ok(lb) = BBox::new(l.x0, l.top, l.x1, l.bottom) else {
                             continue;
                         };
+                        if !part.region.contains_bbox(lb, Overlap::Partial) {
+                            continue;
+                        }
                         if let Some(clipped) = clip_bbox(lb, seg) {
                             let mut nl = l.clone();
                             nl.x0 = clipped.x0 + dx;
@@ -1524,6 +1780,9 @@ impl StackedPage {
                         let Ok(rb) = BBox::new(r.x0, r.top, r.x1, r.bottom) else {
                             continue;
                         };
+                        if !part.region.contains_bbox(rb, Overlap::Partial) {
+                            continue;
+                        }
                         if let Some(clipped) = clip_bbox(rb, seg) {
                             let mut nr = r.clone();
                             nr.x0 = clipped.x0 + dx;
@@ -1537,6 +1796,9 @@ impl StackedPage {
                         let Ok(pb) = BBox::new(p.x0, p.top, p.x1, p.bottom) else {
                             continue;
                         };
+                        if !part.region.contains_bbox(pb, Overlap::Partial) {
+                            continue;
+                        }
                         if let Some(clipped) = clip_bbox(pb, seg) {
                             pictures.push(pageful::Picture {
                                 x0: clipped.x0 + dx,
@@ -1550,6 +1812,9 @@ impl StackedPage {
                         let Ok(lkb) = BBox::new(lk.x0, lk.top, lk.x1, lk.bottom) else {
                             continue;
                         };
+                        if !part.region.contains_bbox(lkb, Overlap::Partial) {
+                            continue;
+                        }
                         if let Some(clipped) = clip_bbox(lkb, seg) {
                             links.push(pageful::Link {
                                 x0: clipped.x0 + dx,
@@ -1669,6 +1934,19 @@ impl StackedPage {
     #[cfg(feature = "pdf")]
     pub fn render(&self, dpi: f32) -> Result<pageful::ImageBuf, Error> {
         self.render_area(self.bbox(), dpi)
+    }
+
+    /// Render the element at *index* on this stacked page at *dpi* pixels per inch.
+    #[cfg(feature = "pdf")]
+    pub fn render_element(&self, index: usize, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        let el = self.page.elements.get(index).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "element index {index} out of range (page has {} elements)",
+                self.page.elements.len()
+            ))
+        })?;
+        let area = crate::pdf::match_render_bbox(el, dpi)?;
+        self.render_area(area, dpi)
     }
 
     /// Render only the segments overlapping *area* (in stacked coordinates) and composite them

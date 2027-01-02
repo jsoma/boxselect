@@ -376,6 +376,7 @@ pub fn infer_style_from_font_js(font_name: &str) -> Result<JsFontStyle, JsValue>
 #[wasm_bindgen]
 pub struct Match {
     page: Arc<CorePage>,
+    stacked: Option<Arc<CoreStackedPage>>,
     scope: Option<Arc<CoreRegion>>,
     scope_overlap: Overlap,
     index: usize,
@@ -496,10 +497,10 @@ impl Match {
 
     pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
         let d = validate_dpi(dpi)?;
-        let image = self
-            .page
-            .render_element(self.index, d)
-            .map_err(js_core_err)?;
+        let image = match &self.stacked {
+            Some(st) => st.render_element(self.index, d).map_err(js_core_err)?,
+            None => self.page.render_element(self.index, d).map_err(js_core_err)?,
+        };
         Ok(RenderedImage { image })
     }
 
@@ -532,6 +533,7 @@ impl Match {
         })?;
         Ok(Region {
             page: Arc::clone(&self.page),
+            stacked: self.stacked.as_ref().map(Arc::clone),
             region: Arc::new(region),
         })
     }
@@ -541,6 +543,7 @@ impl Match {
 #[wasm_bindgen]
 pub struct Region {
     page: Arc<CorePage>,
+    stacked: Option<Arc<CoreStackedPage>>,
     region: Arc<CoreRegion>,
 }
 
@@ -581,6 +584,7 @@ impl Region {
             .map_err(js_core_err)?;
         Ok(Region {
             page: Arc::clone(&self.page),
+            stacked: self.stacked.as_ref().map(Arc::clone),
             region: Arc::new(next),
         })
     }
@@ -613,6 +617,7 @@ impl Region {
             .map_err(js_core_err)?;
         Ok(hits.into_iter().next().map(|index| Match {
             page: Arc::clone(&self.page),
+            stacked: self.stacked.as_ref().map(Arc::clone),
             scope: Some(Arc::clone(&self.region)),
             scope_overlap: ov,
             index,
@@ -634,6 +639,7 @@ impl Region {
             .into_iter()
             .map(|index| Match {
                 page: Arc::clone(&self.page),
+                stacked: self.stacked.as_ref().map(Arc::clone),
                 scope: Some(Arc::clone(&self.region)),
                 scope_overlap: ov,
                 index,
@@ -662,16 +668,20 @@ impl Region {
             .map_err(js_core_err)?;
         Ok(res.map(|region| Region {
             page: Arc::clone(&self.page),
+            stacked: self.stacked.as_ref().map(Arc::clone),
             region: Arc::new(region),
         }))
     }
 
     pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
         let d = validate_dpi(dpi)?;
-        let image = self
-            .page
-            .render_area(self.region.bbox, d)
-            .map_err(js_core_err)?;
+        let image = match &self.stacked {
+            Some(st) => st.render_area(self.region.bbox, d).map_err(js_core_err)?,
+            None => self
+                .page
+                .render_area(self.region.bbox, d)
+                .map_err(js_core_err)?,
+        };
         Ok(RenderedImage { image })
     }
 
@@ -713,6 +723,11 @@ impl Page {
         self.page.height
     }
 
+    #[wasm_bindgen(getter, js_name = pageIndex)]
+    pub fn page_index(&self) -> Option<usize> {
+        self.page.page_index()
+    }
+
     #[wasm_bindgen(getter)]
     pub fn length(&self) -> usize {
         self.page.elements.len()
@@ -728,6 +743,7 @@ impl Page {
         let hits = self.select_indices(query)?;
         Ok(hits.into_iter().next().map(|index| Match {
             page: Arc::clone(&self.page),
+            stacked: None,
             scope: None,
             scope_overlap: Overlap::Center,
             index,
@@ -741,6 +757,7 @@ impl Page {
             .into_iter()
             .map(|index| Match {
                 page: Arc::clone(&self.page),
+                stacked: None,
                 scope: None,
                 scope_overlap: Overlap::Center,
                 index,
@@ -780,6 +797,7 @@ impl Page {
             .map_err(js_core_err)?;
         Ok(res.map(|region| Region {
             page: Arc::clone(&self.page),
+            stacked: None,
             region: Arc::new(region),
         }))
     }
@@ -1299,6 +1317,7 @@ impl PdfDocument {
 fn region_from_part(part: CoreFlowPart) -> Region {
     Region {
         page: part.page,
+        stacked: None,
         region: Arc::new(part.region),
     }
 }
@@ -1466,7 +1485,7 @@ impl Flow {
             flow: CoreFlow::from_parts(vec![CoreFlowPart {
                 page: Arc::clone(&region.page),
                 region: (*region.region).clone(),
-                page_index: None,
+                page_index: region.page.page_index(),
             }]),
         }
     }
@@ -1487,7 +1506,7 @@ impl Flow {
         let rhs = CoreFlow::from_parts(vec![CoreFlowPart {
             page: Arc::clone(&region.page),
             region: (*region.region).clone(),
-            page_index: None,
+            page_index: region.page.page_index(),
         }]);
         Flow {
             flow: self.flow.concat(&rhs),
@@ -1693,6 +1712,7 @@ impl FlowMatch {
         let region = self.inner.left(&opts).map_err(js_core_err)?;
         Ok(Region {
             page: Arc::clone(self.inner.page()),
+            stacked: None,
             region: Arc::new(region),
         })
     }
@@ -1702,6 +1722,7 @@ impl FlowMatch {
         let region = self.inner.right(&opts).map_err(js_core_err)?;
         Ok(Region {
             page: Arc::clone(self.inner.page()),
+            stacked: None,
             region: Arc::new(region),
         })
     }
@@ -1799,6 +1820,7 @@ impl StackedPage {
         let hits = self.page.select_indices(&sel).map_err(js_core_err)?;
         Ok(hits.into_iter().next().map(|index| Match {
             page: Arc::clone(&self.page),
+            stacked: Some(Arc::clone(&self.stacked)),
             scope: None,
             scope_overlap: Overlap::Center,
             index,
@@ -1813,6 +1835,7 @@ impl StackedPage {
             .into_iter()
             .map(|index| Match {
                 page: Arc::clone(&self.page),
+                stacked: Some(Arc::clone(&self.stacked)),
                 scope: None,
                 scope_overlap: Overlap::Center,
                 index,

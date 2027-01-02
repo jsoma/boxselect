@@ -140,6 +140,14 @@ export interface PdfLink {
   bottom: number;
   url: string;
 }
+
+export type PdfPage = Page & {
+  readonly words: PdfWord[];
+  readonly lines: PdfLine[];
+  readonly rects: PdfRect[];
+  readonly pictures: PdfPicture[];
+  readonly links: PdfLink[];
+};
 "#;
 
 #[wasm_bindgen]
@@ -1157,6 +1165,7 @@ impl PdfDocument {
         Ok(doc.page_count())
     }
 
+    #[wasm_bindgen(unchecked_return_type = "PdfPage")]
     pub fn page(&self, index: f64) -> Result<Page, JsValue> {
         let doc = self
             .doc

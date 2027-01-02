@@ -569,7 +569,7 @@ export class PdfDocument {
     }
     /**
      * @param {number} index
-     * @returns {Page}
+     * @returns {PdfPage}
      */
     page(index) {
         const ret = wasm.pdfdocument_page(this.__wbg_ptr, index);

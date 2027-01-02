@@ -51,9 +51,10 @@ impl std::fmt::Debug for SegmentSource {
                 .field("height", &p.height)
                 .finish(),
             #[cfg(feature = "pdf")]
-            SegmentSource::Lazy { page_index, .. } => {
-                f.debug_struct("Lazy").field("page_index", page_index).finish()
-            }
+            SegmentSource::Lazy { page_index, .. } => f
+                .debug_struct("Lazy")
+                .field("page_index", page_index)
+                .finish(),
         }
     }
 }
@@ -192,12 +193,31 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
                 ));
             }
             let edges = EdgeInclusivity {
-                x0_inc: if *left > 0.0 { true } else { region.edges.x0_inc },
-                x1_inc: if *right > 0.0 { true } else { region.edges.x1_inc },
-                y0_inc: if *top > 0.0 { true } else { region.edges.y0_inc },
-                y1_inc: if *bottom > 0.0 { true } else { region.edges.y1_inc },
+                x0_inc: if *left > 0.0 {
+                    true
+                } else {
+                    region.edges.x0_inc
+                },
+                x1_inc: if *right > 0.0 {
+                    true
+                } else {
+                    region.edges.x1_inc
+                },
+                y0_inc: if *top > 0.0 {
+                    true
+                } else {
+                    region.edges.y0_inc
+                },
+                y1_inc: if *bottom > 0.0 {
+                    true
+                } else {
+                    region.edges.y1_inc
+                },
             };
-            Ok(Region::from_bbox_with_edges(BBox::new(x0, y0, x1, y1)?, edges))
+            Ok(Region::from_bbox_with_edges(
+                BBox::new(x0, y0, x1, y1)?,
+                edges,
+            ))
         }
         CropOp::Crop(b) => {
             let x0 = region.bbox.x0.max(b.x0);
@@ -205,19 +225,37 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
             let y0 = region.bbox.top.max(b.top);
             let y1 = region.bbox.bottom.min(b.bottom);
             if x1 < x0 || y1 < y0 {
-                return Ok(Region::empty_at(x0.min(region.bbox.x1), y0.min(region.bbox.bottom)));
+                return Ok(Region::empty_at(
+                    x0.min(region.bbox.x1),
+                    y0.min(region.bbox.bottom),
+                ));
             }
             let edges = EdgeInclusivity {
-                x0_inc: if b.x0 > region.bbox.x0 { true } else { region.edges.x0_inc },
-                x1_inc: if b.x1 < region.bbox.x1 { true } else { region.edges.x1_inc },
-                y0_inc: if b.top > region.bbox.top { true } else { region.edges.y0_inc },
+                x0_inc: if b.x0 > region.bbox.x0 {
+                    true
+                } else {
+                    region.edges.x0_inc
+                },
+                x1_inc: if b.x1 < region.bbox.x1 {
+                    true
+                } else {
+                    region.edges.x1_inc
+                },
+                y0_inc: if b.top > region.bbox.top {
+                    true
+                } else {
+                    region.edges.y0_inc
+                },
                 y1_inc: if b.bottom < region.bbox.bottom {
                     true
                 } else {
                     region.edges.y1_inc
                 },
             };
-            Ok(Region::from_bbox_with_edges(BBox::new(x0, y0, x1, y1)?, edges))
+            Ok(Region::from_bbox_with_edges(
+                BBox::new(x0, y0, x1, y1)?,
+                edges,
+            ))
         }
         CropOp::CropX { rel_x0, rel_x1 } => {
             let nx0 = (region.bbox.x0 + rel_x0).min(region.bbox.x1);
@@ -298,10 +336,7 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
             let nx0 = region.bbox.x0.max(*x0);
             let nx1 = region.bbox.x1.min(*x1);
             if nx1 < nx0 {
-                return Ok(Region::empty_at(
-                    nx0.min(region.bbox.x1),
-                    region.bbox.top,
-                ));
+                return Ok(Region::empty_at(nx0.min(region.bbox.x1), region.bbox.top));
             }
             let eff_x0_inc = if *x0 > region.bbox.x0 {
                 *x0_inc
@@ -676,9 +711,9 @@ impl Flow {
                 let mut out = Vec::new();
                 for (seg_idx, seg) in self.segments.iter().enumerate() {
                     let part = seg.resolve()?;
-                    let hits = part
-                        .region
-                        .select_indices(&part.page.elements, selector, overlap)?;
+                    let hits =
+                        part.region
+                            .select_indices(&part.page.elements, selector, overlap)?;
                     for elem_idx in hits {
                         out.push(SectionAnchor {
                             segment_index: seg_idx,
@@ -717,9 +752,9 @@ impl Flow {
                 };
                 for (seg_idx, seg) in self.segments.iter().enumerate() {
                     let part = seg.resolve()?;
-                    for elem_idx in part
-                        .region
-                        .select_indices(&part.page.elements, &single, overlap)?
+                    for elem_idx in
+                        part.region
+                            .select_indices(&part.page.elements, &single, overlap)?
                     {
                         if seen.insert((seg_idx, elem_idx)) {
                             out.push(SectionAnchor {
@@ -994,9 +1029,9 @@ impl Flow {
                 let mut out = Vec::new();
                 for (seg_idx, seg) in self.segments.iter().enumerate() {
                     let part = seg.resolve()?;
-                    let hits = part
-                        .region
-                        .select_indices(&part.page.elements, selector, overlap)?;
+                    let hits =
+                        part.region
+                            .select_indices(&part.page.elements, selector, overlap)?;
                     for elem_idx in hits {
                         out.push(FlowMatch {
                             page: Arc::clone(&part.page),
@@ -1038,9 +1073,9 @@ impl Flow {
                 let mut bh = Vec::new();
                 for (seg_idx, seg) in self.segments.iter().enumerate() {
                     let part = seg.resolve()?;
-                    for elem_idx in part
-                        .region
-                        .select_indices(&part.page.elements, &single, overlap)?
+                    for elem_idx in
+                        part.region
+                            .select_indices(&part.page.elements, &single, overlap)?
                     {
                         bh.push((seg_idx, elem_idx));
                     }
@@ -1153,7 +1188,13 @@ impl Flow {
         let needed = match tail {
             ForwardTail::First => 1,
             ForwardTail::Limit(0) => return Ok(Some(Vec::new())),
-            ForwardTail::Limit(n) => if first_only { 1 } else { n },
+            ForwardTail::Limit(n) => {
+                if first_only {
+                    1
+                } else {
+                    n
+                }
+            }
             ForwardTail::Nth(k) => k.saturating_add(1),
         };
         let prefix_sel = Selector {
@@ -1475,9 +1516,9 @@ fn eval_flow_compound(
                         let scope = scopes_override
                             .map(|sc| sc[s].as_slice())
                             .unwrap_or(seg.scope.as_slice());
-                        !scope
-                            .iter()
-                            .any(|&other| other != i && el.bbox.contains_center(seg.elements[other].bbox))
+                        !scope.iter().any(|&other| {
+                            other != i && el.bbox.contains_center(seg.elements[other].bbox)
+                        })
                     });
                 }
                 Pseudo::BoolFlag { field } => {
@@ -1820,7 +1861,10 @@ impl FlowMatch {
                 self.scope_overlap,
             )?
             .ok_or_else(|| {
-                Error::InvalidArgument(format!("matched element {} has an invalid bbox", self.index))
+                Error::InvalidArgument(format!(
+                    "matched element {} has an invalid bbox",
+                    self.index
+                ))
             })
     }
 
@@ -1856,7 +1900,10 @@ impl FlowMatch {
                 self.scope_overlap,
             )?
             .ok_or_else(|| {
-                Error::InvalidArgument(format!("matched element {} has an invalid bbox", self.index))
+                Error::InvalidArgument(format!(
+                    "matched element {} has an invalid bbox",
+                    self.index
+                ))
             })?;
 
         let mut out_segments: Vec<FlowSegment> = vec![FlowSegment {
@@ -1932,7 +1979,12 @@ impl FlowMatch {
             let seg_j = self.flow.resolve_segment(j)?;
             let sb = seg_j.region.bbox;
             let (cx0, cx1, x0_inc, x1_inc) = match cross {
-                CrossSize::Full => (sb.x0, sb.x1, seg_j.region.edges.x0_inc, seg_j.region.edges.x1_inc),
+                CrossSize::Full => (
+                    sb.x0,
+                    sb.x1,
+                    seg_j.region.edges.x0_inc,
+                    seg_j.region.edges.x1_inc,
+                ),
                 CrossSize::Element => {
                     let nx0 = (sb.x0 + rel_x0).min(sb.x1);
                     let nx1 = (sb.x0 + rel_x1).min(sb.x1).max(nx0);
@@ -2046,7 +2098,8 @@ impl FlowMatch {
                             } else {
                                 (cand_y1, false)
                             };
-                            if y1 < sb.top || (y1 == sb.top && !(seg_j.region.edges.y0_inc && inc)) {
+                            if y1 < sb.top || (y1 == sb.top && !(seg_j.region.edges.y0_inc && inc))
+                            {
                                 skip_empty_part = true;
                             }
                             (sb.top, y1.max(sb.top), seg_j.region.edges.y0_inc, inc)
@@ -2221,7 +2274,8 @@ impl StackedPage {
         let mut cum_y = 0.0f64;
 
         #[cfg(feature = "pdf")]
-        let all_have_pdf = !parts.is_empty() && parts.iter().all(|p| p.page.source_page().is_some());
+        let all_have_pdf =
+            !parts.is_empty() && parts.iter().all(|p| p.page.source_page().is_some());
         #[cfg(feature = "pdf")]
         let mut chars = Vec::new();
         #[cfg(feature = "pdf")]
@@ -2527,7 +2581,9 @@ impl StackedPage {
     #[cfg(feature = "pdf")]
     pub fn render_area(&self, area: BBox, dpi: f32) -> Result<pageful::ImageBuf, Error> {
         if !self.has_pdf() {
-            return Err(Error::Pdf("stacked page has no PDF source to render".into()));
+            return Err(Error::Pdf(
+                "stacked page has no PDF source to render".into(),
+            ));
         }
         if !dpi.is_finite() || dpi <= 0.0 {
             return Err(Error::Pdf(format!("the page cannot be drawn at {dpi} dpi")));

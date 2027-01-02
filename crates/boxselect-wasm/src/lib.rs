@@ -514,7 +514,10 @@ impl Match {
         let d = validate_dpi(dpi)?;
         let image = match &self.stacked {
             Some(st) => st.render_element(self.index, d).map_err(js_core_err)?,
-            None => self.page.render_element(self.index, d).map_err(js_core_err)?,
+            None => self
+                .page
+                .render_element(self.index, d)
+                .map_err(js_core_err)?,
         };
         Ok(RenderedImage { image })
     }
@@ -1308,11 +1311,7 @@ impl PdfDocument {
         Ok(secs.into_iter().map(|flow| Flow { flow }).collect())
     }
 
-    pub fn find(
-        &self,
-        query: &str,
-        overlap: Option<String>,
-    ) -> Result<Option<FlowMatch>, JsValue> {
+    pub fn find(&self, query: &str, overlap: Option<String>) -> Result<Option<FlowMatch>, JsValue> {
         let doc = self
             .doc
             .as_ref()
@@ -1714,17 +1713,10 @@ impl Flow {
         Ok(parts.into_iter().map(region_from_part).collect())
     }
 
-    pub fn find(
-        &self,
-        query: &str,
-        overlap: Option<String>,
-    ) -> Result<Option<FlowMatch>, JsValue> {
+    pub fn find(&self, query: &str, overlap: Option<String>) -> Result<Option<FlowMatch>, JsValue> {
         let sel = Selector::parse(query).map_err(js_core_err)?;
         let ov = parse_overlap(overlap)?;
-        let hit = self
-            .flow
-            .find_with_overlap(&sel, ov)
-            .map_err(js_core_err)?;
+        let hit = self.flow.find_with_overlap(&sel, ov).map_err(js_core_err)?;
         Ok(hit.map(|inner| FlowMatch { inner }))
     }
 
@@ -1853,7 +1845,10 @@ impl FlowMatch {
 
     #[wasm_bindgen(getter)]
     pub fn direction(&self) -> Option<String> {
-        self.inner.element().direction.map(|d| d.as_str().to_string())
+        self.inner
+            .element()
+            .direction
+            .map(|d| d.as_str().to_string())
     }
 
     #[wasm_bindgen(getter)]
@@ -2034,7 +2029,12 @@ impl StackedPage {
 
     pub fn locate(&self, bbox: JsBBoxInput) -> Result<Vec<Region>, JsValue> {
         let b = parse_bbox_js(bbox)?;
-        Ok(self.stacked.locate(b).into_iter().map(region_from_part).collect())
+        Ok(self
+            .stacked
+            .locate(b)
+            .into_iter()
+            .map(region_from_part)
+            .collect())
     }
 }
 

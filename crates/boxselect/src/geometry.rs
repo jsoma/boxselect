@@ -604,10 +604,7 @@ impl From<RawElement> for Element {
                 .or(raw.fill_color)
                 .or(raw.fill_color_camel)
                 .or(raw.fill),
-            stroke_color: raw
-                .stroke_color
-                .or(raw.stroke_color_camel)
-                .or(raw.stroke),
+            stroke_color: raw.stroke_color.or(raw.stroke_color_camel).or(raw.stroke),
             filled: raw.filled,
             stroked: raw.stroked,
             linewidth: raw.linewidth,

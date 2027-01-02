@@ -15,7 +15,9 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyIndexError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PyInt, PySequence, PyString, PyTuple};
+use pyo3::types::{
+    PyAny, PyBool, PyByteArray, PyBytes, PyDict, PyInt, PySequence, PyString, PyTuple,
+};
 
 create_exception!(_core, SelectorError, PyException);
 create_exception!(_core, SelectorParseError, SelectorError);
@@ -519,7 +521,10 @@ impl PyDocument {
 
     #[pyo3(signature = (*, top=0.0, bottom=0.0, left=0.0, right=0.0))]
     fn margins(&self, top: f64, bottom: f64, left: f64, right: f64) -> PyResult<PyFlow> {
-        let flow = self.doc.margins(top, bottom, left, right).map_err(map_err)?;
+        let flow = self
+            .doc
+            .margins(top, bottom, left, right)
+            .map_err(map_err)?;
         Ok(PyFlow { flow })
     }
 
@@ -1051,7 +1056,10 @@ impl PyFlow {
 
     #[pyo3(signature = (*, top=0.0, bottom=0.0, left=0.0, right=0.0))]
     fn margins(&self, top: f64, bottom: f64, left: f64, right: f64) -> PyResult<PyFlow> {
-        let flow = self.flow.margins(top, bottom, left, right).map_err(map_err)?;
+        let flow = self
+            .flow
+            .margins(top, bottom, left, right)
+            .map_err(map_err)?;
         Ok(PyFlow { flow })
     }
 

@@ -85,7 +85,8 @@ struct FlowCase {
 
 #[test]
 fn run_flow_json_compliance_suite() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../compliance/flow/flow_cases.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../compliance/flow/flow_cases.json");
     if !path.exists() {
         return;
     }
@@ -125,9 +126,7 @@ fn run_flow_json_compliance_suite() {
             let opts = RegionOptions {
                 until: spec.until.map(|u| Selector::parse(&u).unwrap()),
                 size: spec.size,
-                cross_size: spec
-                    .cross_size
-                    .map(|s| s.parse::<CrossSize>().unwrap()),
+                cross_size: spec.cross_size.map(|s| s.parse::<CrossSize>().unwrap()),
                 include_source: spec.include_source.unwrap_or(false),
                 include_endpoint: spec.include_endpoint.unwrap_or(true),
                 offset: spec.offset.unwrap_or(0.0),
@@ -236,7 +235,10 @@ fn flow_stack_and_locate_across_seam_and_line_clipping() {
     // Row 1 was at y=60..74 inside 40..160 -> stacked y=20..34
     assert_eq!(texts[0].bbox(), BBox::new(10.0, 20.0, 90.0, 34.0).unwrap());
     // Row 2 was at y=60..74 inside second segment -> stacked y=140..154
-    assert_eq!(texts[1].bbox(), BBox::new(10.0, 140.0, 90.0, 154.0).unwrap());
+    assert_eq!(
+        texts[1].bbox(),
+        BBox::new(10.0, 140.0, 90.0, 154.0).unwrap()
+    );
 
     // Vertical lines were clipped to segment height (0..120 and 120..240)
     let lines = stacked.find_all(&Selector::parse("line").unwrap()).unwrap();
@@ -248,8 +250,14 @@ fn flow_stack_and_locate_across_seam_and_line_clipping() {
     let seam_box = BBox::new(5.0, 100.0, 100.0, 150.0).unwrap();
     let located = stacked.locate(seam_box);
     assert_eq!(located.len(), 2);
-    assert_eq!(located[0].region.bbox, BBox::new(5.0, 140.0, 100.0, 160.0).unwrap());
-    assert_eq!(located[1].region.bbox, BBox::new(5.0, 40.0, 100.0, 70.0).unwrap());
+    assert_eq!(
+        located[0].region.bbox,
+        BBox::new(5.0, 140.0, 100.0, 160.0).unwrap()
+    );
+    assert_eq!(
+        located[1].region.bbox,
+        BBox::new(5.0, 40.0, 100.0, 70.0).unwrap()
+    );
     // flow.locate matches stacked.locate
     let located_flow = flow.locate(seam_box).unwrap();
     assert_eq!(located_flow.len(), 2);
@@ -261,7 +269,10 @@ fn flow_stack_and_locate_across_seam_and_line_clipping() {
 fn flow_margins_rejects_negative_and_concat_works() {
     let p0 = Arc::new(
         Page::new(
-            vec![Element::text(BBox::new(10.0, 10.0, 80.0, 22.0).unwrap(), "P0")],
+            vec![Element::text(
+                BBox::new(10.0, 10.0, 80.0, 22.0).unwrap(),
+                "P0",
+            )],
             Some(100.0),
             Some(100.0),
         )
@@ -269,7 +280,10 @@ fn flow_margins_rejects_negative_and_concat_works() {
     );
     let p1 = Arc::new(
         Page::new(
-            vec![Element::text(BBox::new(10.0, 10.0, 80.0, 22.0).unwrap(), "P1")],
+            vec![Element::text(
+                BBox::new(10.0, 10.0, 80.0, 22.0).unwrap(),
+                "P1",
+            )],
             Some(100.0),
             Some(100.0),
         )
@@ -292,7 +306,8 @@ fn flow_margins_rejects_negative_and_concat_works() {
 fn flow_multipage_pdf_queries_stack_and_render() {
     use boxselect::{OpenOptions, PdfDocument};
 
-    let pdf_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multipage.pdf");
+    let pdf_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multipage.pdf");
     let doc = PdfDocument::open(&pdf_path, &OpenOptions::default()).unwrap();
     assert_eq!(doc.page_count(), 3);
 
@@ -438,7 +453,10 @@ fn flow_laziness_page_index_and_stacked_render_regressions() {
     // Standalone element-only pages report page_index = None (not misleading 0)
     let plain = Arc::new(
         Page::new(
-            vec![Element::text(BBox::new(0.0, 0.0, 50.0, 12.0).unwrap(), "Plain")],
+            vec![Element::text(
+                BBox::new(0.0, 0.0, 50.0, 12.0).unwrap(),
+                "Plain",
+            )],
             Some(100.0),
             Some(100.0),
         )
@@ -637,7 +655,10 @@ fn flow_gemini_review_parity_and_cross_page_geometry_regressions() {
     // Non-blocking note: until at y=0 on page 2 with include_endpoint=false skips 0-height part
     let zp0 = Arc::new(
         Page::new(
-            vec![Element::text(BBox::new(10.0, 20.0, 90.0, 32.0).unwrap(), "Start")],
+            vec![Element::text(
+                BBox::new(10.0, 20.0, 90.0, 32.0).unwrap(),
+                "Start",
+            )],
             Some(200.0),
             Some(100.0),
         )
@@ -645,7 +666,10 @@ fn flow_gemini_review_parity_and_cross_page_geometry_regressions() {
     );
     let zp1 = Arc::new(
         Page::new(
-            vec![Element::text(BBox::new(10.0, 0.0, 90.0, 12.0).unwrap(), "StopAtTop")],
+            vec![Element::text(
+                BBox::new(10.0, 0.0, 90.0, 12.0).unwrap(),
+                "StopAtTop",
+            )],
             Some(200.0),
             Some(100.0),
         )
@@ -717,8 +741,8 @@ fn flow_gemini_review_parity_and_cross_page_geometry_regressions() {
 fn flow_columns_and_sections_multipage_newsletter_pdf() {
     use boxselect::{OpenOptions, PdfDocument};
 
-    let pdf_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/newsletter_2col.pdf");
+    let pdf_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/newsletter_2col.pdf");
     let doc = PdfDocument::open(&pdf_path, &OpenOptions::default()).unwrap();
     assert_eq!(doc.pages_loaded_count(), 0);
 

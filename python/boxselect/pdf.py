@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import builtins
-from dataclasses import dataclass
+import dataclasses
+import errno
 import os
-from typing import Any, Iterator, Optional, Tuple, Union
+from typing import Any, BinaryIO, Iterator, Optional, Tuple, Union
 
 from boxselect import _core
 
+dataclass = dataclasses.dataclass
 BBox = Tuple[float, float, float, float]
 
 
@@ -143,10 +144,71 @@ class Rect:
         return (self.x0, self.top, self.x1, self.bottom)
 
 
+@dataclass(frozen=True, slots=True)
+class Picture:
+    """Where a visible picture shows on a PDF page."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+
+    @property
+    def kind(self) -> str:
+        return "image"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    """A clickable web link area on a PDF page."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+    url: str
+
+    @property
+    def kind(self) -> str:
+        return "link"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+
 def _unpack_source_parts(
     parts: tuple,
-) -> Tuple[Tuple[Char, ...], Tuple[Word, ...], Tuple[Line, ...], Tuple[Rect, ...], BBox]:
-    raw_chars, page_char_ids, raw_words, raw_lines, raw_rects, bbox = parts
+) -> Tuple[
+    Tuple[Char, ...],
+    Tuple[Word, ...],
+    Tuple[Line, ...],
+    Tuple[Rect, ...],
+    Tuple[Picture, ...],
+    Tuple[Link, ...],
+    BBox,
+]:
+    raw_chars, page_char_ids, raw_words, raw_lines, raw_rects, raw_pictures, raw_links, bbox = parts
     letters = [Char(*c) for c in raw_chars]
     chars = tuple(letters[i] for i in page_char_ids)
     words = tuple(
@@ -191,7 +253,9 @@ def _unpack_source_parts(
         )
         for box, linewidth, stroked, filled, (stroke, fill) in raw_rects
     )
-    return chars, words, lines, rects, bbox
+    pictures = tuple(Picture(*box) for box in raw_pictures)
+    links = tuple(Link(*box, url) for box, url in raw_links)
+    return chars, words, lines, rects, pictures, links, bbox
 
 
 class Document:
@@ -235,20 +299,30 @@ class Document:
 
 
 def open(  # noqa: A001
-    source: Union[str, "os.PathLike[str]", bytes, bytearray, memoryview],
+    source: Union[str, "os.PathLike[str]", bytes, bytearray, memoryview, BinaryIO],
     *,
     password: str = "",
     words: bool = False,
 ) -> Document:
-    """Open a PDF from a file path or in-memory bytes using boxselect's built-in PDF reader.
+    """Open a PDF from a file path, bytes, or an open binary file / ``BytesIO`` using
+    boxselect's built-in PDF reader.
 
     Pass ``password`` to open an encrypted PDF. By default, adjacent words on a line are
     joined into phrases for selector queries (while single words stay available on
     ``page.words``); pass ``words=True`` to keep single words as the ``text`` elements too.
+
+    A file opened by path is memory-mapped rather than copied into RAM, so the file on disk
+    must remain unchanged while the document or any page from it is still in use. Open bytes
+    or a file-like object instead if you plan to overwrite the file while keeping pages open.
     """
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        data = bytes(source)
-    else:
-        with builtins.open(os.fspath(source), "rb") as f:
-            data = f.read()
-    return Document(_core.open_pdf(data, password, bool(words)))
+    single_words = bool(words)
+    if hasattr(source, "read") and not isinstance(source, os.PathLike):
+        source = source.read()
+    if isinstance(source, (bytes, bytearray)):
+        return Document(_core.open_pdf(source, password, single_words))
+    if isinstance(source, memoryview):
+        return Document(_core.open_pdf(bytes(source), password, single_words))
+    path = os.fspath(source)
+    if os.path.isdir(path):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
+    return Document(_core.open_pdf_file(path, password, single_words))

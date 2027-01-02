@@ -1,6 +1,7 @@
 //! Thin PyO3 bindings for `boxselect` (`boxselect._core`).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -10,8 +11,9 @@ use boxselect::{
     Kind, OpenOptions, Overlap, Page, PdfDocument, Region, RegionOptions, Selector, Value,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyIndexError, PyValueError};
+use pyo3::exceptions::{PyException, PyIndexError, PyOSError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PySequence, PyTuple};
 
 create_exception!(_core, SelectorError, PyException);
@@ -559,8 +561,28 @@ impl PyPage {
                 colors,
             ));
         }
+        let pictures: Vec<_> = src
+            .pictures
+            .iter()
+            .map(|p| (p.x0, p.top, p.x1, p.bottom))
+            .collect();
+        let links: Vec<_> = src
+            .links
+            .iter()
+            .map(|l| ((l.x0, l.top, l.x1, l.bottom), l.url.as_str()))
+            .collect();
         let bbox = (src.bbox.x0, src.bbox.top, src.bbox.x1, src.bbox.bottom);
-        let tup = (chars, src.page_chars.clone(), words, lines, rects, bbox).into_pyobject(py)?;
+        let tup = (
+            chars,
+            src.page_chars.clone(),
+            words,
+            lines,
+            rects,
+            pictures,
+            links,
+            bbox,
+        )
+            .into_pyobject(py)?;
         Ok(Some(tup))
     }
 
@@ -712,19 +734,46 @@ impl PyPage {
 #[pyo3(signature = (data, password="", words=false))]
 fn open_pdf(
     py: Python<'_>,
-    data: &Bound<'_, PyBytes>,
+    data: PyBackedBytes,
     password: &str,
     words: bool,
 ) -> PyResult<PyDocument> {
-    let bytes = data.as_bytes().to_vec();
     let opts = OpenOptions {
         password: password.to_string(),
         words,
     };
     let doc = py
-        .detach(|| PdfDocument::from_bytes_with_options(bytes, &opts))
+        .detach(|| PdfDocument::from_shared_with_options(Arc::new(data), &opts))
         .map_err(map_err)?;
     Ok(PyDocument { doc })
+}
+
+#[pyfunction]
+#[pyo3(signature = (path, password="", words=false))]
+fn open_pdf_file(
+    py: Python<'_>,
+    path: PathBuf,
+    password: &str,
+    words: bool,
+) -> PyResult<PyDocument> {
+    let pf_doc = py
+        .detach(|| pageful::Document::open_with_password(&path, password))
+        .map_err(|err| match err {
+            pageful::Error::Io(io) if io.raw_os_error().is_some() => {
+                let errno = io.raw_os_error().unwrap_or_default();
+                let text = io.to_string();
+                let message = text
+                    .strip_suffix(&format!(" (os error {errno})"))
+                    .unwrap_or(&text)
+                    .to_string();
+                PyOSError::new_err((errno, message, path.clone().into_os_string(), errno))
+            }
+            pageful::Error::IndexOutOfRange(m) => PyIndexError::new_err(m),
+            other => PyValueError::new_err(other.to_string()),
+        })?;
+    Ok(PyDocument {
+        doc: PdfDocument::from_pageful(pf_doc, words),
+    })
 }
 
 #[pyfunction]
@@ -778,6 +827,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPage>()?;
     m.add_class::<PyRegion>()?;
     m.add_function(wrap_pyfunction!(open_pdf, m)?)?;
+    m.add_function(wrap_pyfunction!(open_pdf_file, m)?)?;
     m.add_function(wrap_pyfunction!(parse_json, m)?)?;
     m.add_function(wrap_pyfunction!(referenced_fields, m)?)?;
     m.add_function(wrap_pyfunction!(select_indices, m)?)?;

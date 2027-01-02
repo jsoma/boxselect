@@ -81,7 +81,13 @@ pub fn pageful_to_elements_with_words(page: &pageful::Page, single_words: bool) 
     } else {
         Cow::Owned(pageful::join_words(&page.words))
     };
-    let mut elements = Vec::with_capacity(text_items.len() + page.rects.len() + page.lines.len());
+    let mut elements = Vec::with_capacity(
+        text_items.len()
+            + page.rects.len()
+            + page.lines.len()
+            + page.pictures.len()
+            + page.links.len(),
+    );
 
     for w in text_items.iter() {
         let Ok(bbox) = BBox::new(w.x0, w.top, w.x1, w.bottom) else {
@@ -184,6 +190,23 @@ pub fn pageful_to_elements_with_words(page: &pageful::Page, single_words: bool) 
         });
     }
 
+    for pic in &page.pictures {
+        let Ok(bbox) = BBox::new(pic.x0, pic.top, pic.x1, pic.bottom) else {
+            continue;
+        };
+        elements.push(Element::new(Kind::Image, bbox));
+    }
+
+    for link in &page.links {
+        let Ok(bbox) = BBox::new(link.x0, link.top, link.x1, link.bottom) else {
+            continue;
+        };
+        let mut el = Element::new(Kind::Custom("link".to_string()), bbox);
+        el.attrs
+            .insert("url".to_string(), Value::String(link.url.clone()));
+        elements.push(el);
+    }
+
     elements
 }
 
@@ -214,9 +237,27 @@ pub struct PdfDocument {
 }
 
 impl PdfDocument {
+    /// Wrap an already-opened [`pageful::Document`] with the given word-splitting mode.
+    pub fn from_pageful(doc: pageful::Document, single_words: bool) -> Self {
+        Self { doc, single_words }
+    }
+
     /// Open a PDF from bytes in memory (works on native and `wasm32`).
     pub fn from_bytes<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<Self, Error> {
         Self::from_bytes_with_options(bytes, &OpenOptions::default())
+    }
+
+    /// Open a PDF from shared bytes in memory without copying them.
+    pub fn from_shared_with_options<T: AsRef<[u8]> + Send + Sync + 'static>(
+        bytes: Arc<T>,
+        options: &OpenOptions,
+    ) -> Result<Self, Error> {
+        let doc = pageful::Document::from_shared_with_password(bytes, &options.password)
+            .map_err(map_pageful_err)?;
+        Ok(Self {
+            doc,
+            single_words: options.words,
+        })
     }
 
     /// Open an encrypted PDF from memory using its password.
@@ -332,6 +373,16 @@ impl Page {
     /// Single unjoined [`pageful::Word`] values when this page was opened from a PDF.
     pub fn words(&self) -> Option<&[pageful::Word]> {
         self.source.as_deref().map(|p| p.words.as_slice())
+    }
+
+    /// Clickable web links on this page when opened from a PDF.
+    pub fn links(&self) -> Option<&[pageful::Link]> {
+        self.source.as_deref().map(|p| p.links.as_slice())
+    }
+
+    /// Visible picture positions on this page when opened from a PDF.
+    pub fn pictures(&self) -> Option<&[pageful::Picture]> {
+        self.source.as_deref().map(|p| p.pictures.as_slice())
     }
 
     /// Render the full page to RGBA pixels at *dpi* pixels per inch.

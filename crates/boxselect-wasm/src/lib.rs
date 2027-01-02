@@ -125,6 +125,21 @@ export interface PdfRect {
   strokeColor: PdfColor;
   fillColor: PdfColor;
 }
+
+export interface PdfPicture {
+  x0: number;
+  top: number;
+  x1: number;
+  bottom: number;
+}
+
+export interface PdfLink {
+  x0: number;
+  top: number;
+  x1: number;
+  bottom: number;
+  url: string;
+}
 "#;
 
 #[wasm_bindgen]
@@ -820,6 +835,45 @@ impl Page {
         out.serialize(&serializer).map_err(js_serde_err)
     }
 
+    #[wasm_bindgen(getter)]
+    pub fn pictures(&self) -> Result<JsValue, JsValue> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let out: Vec<JsPdfPicture> = src
+            .pictures
+            .iter()
+            .map(|p| JsPdfPicture {
+                x0: p.x0,
+                top: p.top,
+                x1: p.x1,
+                bottom: p.bottom,
+            })
+            .collect();
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+        out.serialize(&serializer).map_err(js_serde_err)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn links(&self) -> Result<JsValue, JsValue> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let out: Vec<JsPdfLink<'_>> = src
+            .links
+            .iter()
+            .map(|l| JsPdfLink {
+                x0: l.x0,
+                top: l.top,
+                x1: l.x1,
+                bottom: l.bottom,
+                url: &l.url,
+            })
+            .collect();
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+        out.serialize(&serializer).map_err(js_serde_err)
+    }
+
     pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
         let d = validate_dpi(dpi)?;
         let image = self.page.render(d).map_err(js_core_err)?;
@@ -1032,6 +1086,25 @@ struct JsPdfRect<'a> {
     filled: bool,
     stroke_color: Option<JsPdfColor<'a>>,
     fill_color: Option<JsPdfColor<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsPdfPicture {
+    x0: f64,
+    top: f64,
+    x1: f64,
+    bottom: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsPdfLink<'a> {
+    x0: f64,
+    top: f64,
+    x1: f64,
+    bottom: f64,
+    url: &'a str,
 }
 
 /// RGBA pixel buffer returned by `page.render()`, `page.renderArea()`, `region.render()`, and `match.render()`.

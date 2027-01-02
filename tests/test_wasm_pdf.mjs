@@ -12,6 +12,7 @@ const distDir = process.env.BOXSELECT_NPM_DIR || path.join(rootDir, "dist", "npm
 const samplePdfPath = path.join(rootDir, "demo", "samples", "tenement-inspection.pdf");
 const lockedPdfPath = path.join(rootDir, "tests", "fixtures", "locked.pdf");
 const linesPdfPath = path.join(rootDir, "tests", "fixtures", "lines.pdf");
+const linksPicturesPdfPath = path.join(rootDir, "tests", "fixtures", "links_pictures.pdf");
 
 const boxselect = await import(pathToFileURL(path.join(distDir, "boxselect.js")).href);
 boxselect.initSync({ module: fs.readFileSync(path.join(distDir, "boxselect_bg.wasm")) });
@@ -26,6 +27,8 @@ const plainPage = boxselect.Page.fromElements(
 );
 assert.equal(plainPage.find('text[color~=red]:contains("Core")').text, "Core only");
 assert.equal(plainPage.words, undefined);
+assert.equal(plainPage.links, undefined);
+assert.equal(plainPage.pictures, undefined);
 plainPage.free();
 
 const pdfBytes = fs.readFileSync(samplePdfPath);
@@ -96,6 +99,33 @@ for (const m of vLines) {
 }
 linesPage.free();
 linesDoc.free();
+
+// Links and pictures on PDF pages + image/link selectors
+const lpDoc = boxselect.open(fs.readFileSync(linksPicturesPdfPath));
+const lpPage = lpDoc.page(0);
+assert.equal(lpPage.pictures.length, 1);
+assert.ok(Math.abs(lpPage.pictures[0].x0 - 20) < 1 && Math.abs(lpPage.pictures[0].top - 60) < 1);
+assert.equal(lpPage.links.length, 1);
+assert.equal(lpPage.links[0].url, "https://example.com/herbs");
+
+const imgHit = lpPage.find("image");
+assert.ok(imgHit);
+const imgCrop = imgHit.render(72);
+assert.ok(imgCrop.width >= 78 && imgCrop.height >= 58);
+assert.deepEqual(Array.from(imgCrop.png().slice(0, 8)), PNG_MAGIC);
+imgCrop.free();
+imgHit.free();
+
+const linkHit = lpPage.find('link[url*="example.com"]');
+assert.ok(linkHit);
+const linkUrl = linkHit.attrs instanceof Map ? linkHit.attrs.get("url") : linkHit.attrs.url;
+assert.equal(linkUrl, "https://example.com/herbs");
+linkHit.free();
+const linkWithText = lpPage.find('link:has(> text:contains("Herb"))');
+assert.ok(linkWithText);
+linkWithText.free();
+lpPage.free();
+lpDoc.free();
 
 // Sample PDF queries, single words, rendering, and doc lifecycle
 const doc = boxselect.open(pdfBytes);

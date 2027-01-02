@@ -18,6 +18,42 @@ fn lines_pdf() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/lines.pdf")
 }
 
+fn links_pictures_pdf() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/links_pictures.pdf")
+}
+
+#[test]
+fn open_links_and_pictures_and_query_selectors() {
+    let doc = open(links_pictures_pdf()).expect("open links_pictures.pdf");
+    let page = doc.page(0).expect("page 0");
+
+    let pics = page.pictures().expect("pictures attached");
+    assert_eq!(pics.len(), 1);
+    assert!((pics[0].x0 - 20.0).abs() < 1.0 && (pics[0].top - 60.0).abs() < 1.0);
+    assert!((pics[0].x1 - 100.0).abs() < 1.0 && (pics[0].bottom - 120.0).abs() < 1.0);
+
+    let links = page.links().expect("links attached");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].url, "https://example.com/herbs");
+
+    let img_sel = Selector::parse("image").unwrap();
+    let img_hit = page.find(&img_sel).unwrap().expect("image element");
+    let img_px = img_hit.render(72.0).expect("render image match");
+    assert!(img_px.width >= 78 && img_px.height >= 58);
+
+    let link_sel = Selector::parse(r#"link[url*="example.com"]"#).unwrap();
+    let link_hit = page.find(&link_sel).unwrap().expect("link element");
+    assert!(link_hit
+        .render(72.0)
+        .unwrap()
+        .to_png()
+        .unwrap()
+        .starts_with(&[0x89, b'P', b'N', b'G']));
+
+    let has_sel = Selector::parse(r#"link:has(> text:contains("Herb"))"#).unwrap();
+    assert!(page.find(&has_sel).unwrap().is_some());
+}
+
 #[test]
 fn render_horizontal_and_vertical_line_matches() {
     let doc = open(lines_pdf()).expect("open lines.pdf");

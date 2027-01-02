@@ -423,6 +423,26 @@ export class Page {
     /**
      * @returns {any}
      */
+    get links() {
+        const ret = wasm.page_links(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {any}
+     */
+    get pictures() {
+        const ret = wasm.page_pictures(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {any}
+     */
     get rects() {
         const ret = wasm.page_rects(this.__wbg_ptr);
         if (ret[2]) {

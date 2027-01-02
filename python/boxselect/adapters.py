@@ -152,7 +152,24 @@ def from_madder_page(madder_page: Any) -> List[Dict[str, Any]]:
     shapes: List[Any] = []
     shapes.extend(getattr(madder_page, "rects", ()) or ())
     shapes.extend(getattr(madder_page, "lines", ()) or ())
-    return joined_words + _adapt_madder_elements(shapes)
+    extras: List[Dict[str, Any]] = []
+    for pic in getattr(madder_page, "pictures", ()) or ():
+        extras.append(
+            {
+                "kind": "image",
+                "bbox": [float(pic.x0), float(pic.top), float(pic.x1), float(pic.bottom)],
+                "attrs": {},
+            }
+        )
+    for link in getattr(madder_page, "links", ()) or ():
+        extras.append(
+            {
+                "kind": "link",
+                "bbox": [float(link.x0), float(link.top), float(link.x1), float(link.bottom)],
+                "attrs": {"url": str(link.url)},
+            }
+        )
+    return joined_words + _adapt_madder_elements(shapes) + extras
 
 
 def from_madder(madder_page: Any) -> Page:

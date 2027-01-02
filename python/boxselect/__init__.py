@@ -25,6 +25,8 @@ __all__ = [
     "Char",
     "Document",
     "Line",
+    "Link",
+    "Picture",
     "Rect",
     "Region",
     "Word",
@@ -434,7 +436,7 @@ class Page:
     def bbox(self) -> Tuple[float, float, float, float]:
         parts = self._source_parts()
         if parts is not None:
-            return parts[4]
+            return parts[6]
         return (0.0, 0.0, self.width, self.height)
 
     @property
@@ -460,6 +462,18 @@ class Page:
         """Drawn rectangles on a PDF-backed page, or ``None`` for element-only pages."""
         parts = self._source_parts()
         return None if parts is None else parts[3]
+
+    @property
+    def pictures(self) -> Optional[Tuple[Picture, ...]]:
+        """Visible picture positions on a PDF-backed page, or ``None`` for element-only pages."""
+        parts = self._source_parts()
+        return None if parts is None else parts[4]
+
+    @property
+    def links(self) -> Optional[Tuple[Link, ...]]:
+        """Clickable web links on a PDF-backed page, or ``None`` for element-only pages."""
+        parts = self._source_parts()
+        return None if parts is None else parts[5]
 
     def render(
         self,
@@ -545,4 +559,14 @@ class Page:
 
 
 from boxselect.adapters import from_madder, from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)
-from boxselect.pdf import Char, Document, Line, Rect, Word, _unpack_source_parts, open  # noqa: E402, A004
+from boxselect.pdf import (  # noqa: E402, A004
+    Char,
+    Document,
+    Line,
+    Link,
+    Picture,
+    Rect,
+    Word,
+    _unpack_source_parts,
+    open,
+)

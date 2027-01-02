@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).parent.parent
 SAMPLE = ROOT / "demo" / "samples" / "tenement-inspection"
 LOCKED = ROOT / "tests" / "fixtures" / "locked.pdf"
 LINES = ROOT / "tests" / "fixtures" / "lines.pdf"
+LINKS_PICTURES = ROOT / "tests" / "fixtures" / "links_pictures.pdf"
 
 
 def test_open_matches_sample_page_and_readme_queries():
@@ -151,3 +153,44 @@ def test_open_render_horizontal_and_vertical_line_matches():
             assert img.shape[:2] == (240, expected_w)
             raw = img.tobytes()
         assert any(raw[i] < 250 or raw[i + 1] < 250 or raw[i + 2] < 250 for i in range(0, len(raw), 4))
+
+
+def test_open_links_pictures_and_file_like_inputs(tmp_path: Path):
+    page = boxselect.open(LINKS_PICTURES)[0]
+    assert page.pictures is not None and len(page.pictures) == 1
+    pic = page.pictures[0]
+    assert pic.bbox == pytest.approx((20.0, 60.0, 100.0, 120.0), abs=1.0)
+
+    assert page.links is not None and len(page.links) == 1
+    assert page.links[0].url == "https://example.com/herbs"
+
+    img_hit = page.find("image")
+    assert img_hit is not None
+    assert img_hit.bbox == pytest.approx((20.0, 60.0, 100.0, 120.0), abs=1.0)
+    assert img_hit.render_png(72).startswith(b"\x89PNG\r\n\x1a\n")
+
+    link_hit = page.find('link[url*="example.com"]')
+    assert link_hit is not None
+    assert link_hit.attrs["url"] == "https://example.com/herbs"
+    assert page.find('link:has(> text:contains("Herb"))') is not None
+
+    # BytesIO and open binary file handle
+    raw_bytes = LINKS_PICTURES.read_bytes()
+    bio_page = boxselect.open(io.BytesIO(raw_bytes))[0]
+    assert bio_page.links[0].url == "https://example.com/herbs"
+    assert len(bio_page.pictures) == 1
+
+    with open(LINKS_PICTURES, "rb") as fh:
+        fh_page = boxselect.open(fh)[0]
+    assert fh_page.links[0].url == "https://example.com/herbs"
+
+    # Element-only page keeps links/pictures == None
+    plain = boxselect.Page([{"kind": "text", "bbox": [0, 0, 10, 10], "text": "hi"}])
+    assert plain.links is None
+    assert plain.pictures is None
+
+    # Path error subclasses match Python's open()
+    with pytest.raises(FileNotFoundError):
+        boxselect.open(tmp_path / "does-not-exist.pdf")
+    with pytest.raises(IsADirectoryError):
+        boxselect.open(tmp_path)

@@ -757,7 +757,7 @@ impl Page {
         }
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfWord[] | undefined")]
     pub fn words(&self) -> Result<JsValue, JsValue> {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
@@ -788,7 +788,7 @@ impl Page {
         out.serialize(&serializer).map_err(js_serde_err)
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfLine[] | undefined")]
     pub fn lines(&self) -> Result<JsValue, JsValue> {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
@@ -811,7 +811,7 @@ impl Page {
         out.serialize(&serializer).map_err(js_serde_err)
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfRect[] | undefined")]
     pub fn rects(&self) -> Result<JsValue, JsValue> {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
@@ -835,7 +835,7 @@ impl Page {
         out.serialize(&serializer).map_err(js_serde_err)
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfPicture[] | undefined")]
     pub fn pictures(&self) -> Result<JsValue, JsValue> {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
@@ -854,7 +854,7 @@ impl Page {
         out.serialize(&serializer).map_err(js_serde_err)
     }
 
-    #[wasm_bindgen(getter)]
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfLink[] | undefined")]
     pub fn links(&self) -> Result<JsValue, JsValue> {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);

@@ -411,7 +411,7 @@ export class Page {
         return ret >>> 0;
     }
     /**
-     * @returns {any}
+     * @returns {PdfLine[] | undefined}
      */
     get lines() {
         const ret = wasm.page_lines(this.__wbg_ptr);
@@ -421,7 +421,7 @@ export class Page {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * @returns {any}
+     * @returns {PdfLink[] | undefined}
      */
     get links() {
         const ret = wasm.page_links(this.__wbg_ptr);
@@ -431,7 +431,7 @@ export class Page {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * @returns {any}
+     * @returns {PdfPicture[] | undefined}
      */
     get pictures() {
         const ret = wasm.page_pictures(this.__wbg_ptr);
@@ -441,7 +441,7 @@ export class Page {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * @returns {any}
+     * @returns {PdfRect[] | undefined}
      */
     get rects() {
         const ret = wasm.page_rects(this.__wbg_ptr);
@@ -522,7 +522,7 @@ export class Page {
         return ret;
     }
     /**
-     * @returns {any}
+     * @returns {PdfWord[] | undefined}
      */
     get words() {
         const ret = wasm.page_words(this.__wbg_ptr);

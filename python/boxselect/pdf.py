@@ -263,13 +263,31 @@ class Document:
 
     Supports ``len(pdf)``, ``pdf[0]``, ``pdf[-1]``, ``pdf.page(0)``, ``for page in pdf``,
     and context-manager use (``with boxselect.open(...) as pdf:``).
+
+    Calling :meth:`close` or leaving the ``with`` block releases this document's handle
+    (and its memory mapping when opened by path). Any :class:`Page`, :class:`Match`, or
+    :class:`Region` kept after exit still holds a reference to the underlying mapping
+    until those objects are dropped.
     """
 
     def __init__(self, doc: Any) -> None:
-        self._doc = doc
+        self._doc: Any = doc
+
+    def _require_open(self) -> Any:
+        if self._doc is None:
+            raise ValueError("PDF document is closed")
+        return self._doc
+
+    def close(self) -> None:
+        """Release the underlying PDF document handle (idempotent).
+
+        Any retained :class:`Page`, :class:`Match`, or :class:`Region` objects from this
+        document still hold the underlying file mapping until they are dropped.
+        """
+        self._doc = None
 
     def __len__(self) -> int:
-        return len(self._doc)
+        return len(self._require_open())
 
     def __getitem__(self, index: int) -> Any:
         return self.page(index)
@@ -278,23 +296,27 @@ class Document:
         return (self.page(i) for i in range(len(self)))
 
     def __enter__(self) -> Document:
+        self._require_open()
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        return None
+        self.close()
 
     def page(self, index: int) -> Any:
         """Return page *index* (0-based; negative indices count from the end) as a :class:`boxselect.Page`."""
         from boxselect import Page
 
-        count = len(self)
+        doc = self._require_open()
+        count = len(doc)
         if not -count <= index < count:
             raise IndexError(f"no page {index}: the PDF has {count} pages")
-        inner = self._doc.page(index % count)
+        inner = doc.page(index % count)
         return Page._from_core(inner)
 
     def __repr__(self) -> str:
-        n = len(self)
+        if self._doc is None:
+            return "<boxselect.Document (closed)>"
+        n = len(self._doc)
         return f"<boxselect.Document with {n} page{'' if n == 1 else 's'}>"
 
 
@@ -312,12 +334,23 @@ def open(  # noqa: A001
     ``page.words``); pass ``words=True`` to keep single words as the ``text`` elements too.
 
     A file opened by path is memory-mapped rather than copied into RAM, so the file on disk
-    must remain unchanged while the document or any page from it is still in use. Open bytes
-    or a file-like object instead if you plan to overwrite the file while keeping pages open.
+    must remain unchanged while the document or any retained :class:`Page`, :class:`Match`,
+    or :class:`Region` from it is still in use. Calling ``doc.close()`` or exiting a
+    ``with`` block releases the document handle; retained pages, matches, and regions still
+    hold the mapping until dropped. Open bytes or a binary file-like object instead if you
+    plan to overwrite the file while keeping pages open.
     """
     single_words = bool(words)
     if hasattr(source, "read") and not isinstance(source, os.PathLike):
-        source = source.read()
+        data = source.read()
+        if isinstance(data, (bytes, bytearray)):
+            return Document(_core.open_pdf(data, password, single_words))
+        if isinstance(data, memoryview):
+            return Document(_core.open_pdf(bytes(data), password, single_words))
+        raise TypeError(
+            f"expected a binary file-like object returning bytes, got {type(data).__name__!r} "
+            "(open the file in binary mode, e.g. 'rb')"
+        )
     if isinstance(source, (bytes, bytearray)):
         return Document(_core.open_pdf(source, password, single_words))
     if isinstance(source, memoryview):

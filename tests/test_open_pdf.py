@@ -194,3 +194,17 @@ def test_open_links_pictures_and_file_like_inputs(tmp_path: Path):
         boxselect.open(tmp_path / "does-not-exist.pdf")
     with pytest.raises(IsADirectoryError):
         boxselect.open(tmp_path)
+
+    # Text stream must be rejected rather than treated as a filesystem path (#29256)
+    with pytest.raises(TypeError, match="binary"):
+        boxselect.open(io.StringIO(str(LINKS_PICTURES)))
+
+    # Exiting a `with` block releases the Document handle (#29256)
+    with boxselect.open(LINKS_PICTURES) as doc:
+        assert len(doc) == 1
+    assert doc._doc is None
+    with pytest.raises(ValueError, match="closed"):
+        _ = len(doc)
+    with pytest.raises(ValueError, match="closed"):
+        _ = doc[0]
+    doc.close()  # idempotent

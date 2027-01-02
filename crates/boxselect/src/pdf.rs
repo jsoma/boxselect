@@ -288,12 +288,20 @@ impl PdfDocument {
     }
 
     /// Open a PDF from a filesystem path (native targets only).
+    ///
+    /// The file is memory-mapped rather than copied into memory, so it must remain unchanged
+    /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
+    /// is still alive. Use [`PdfDocument::from_bytes`] if the file may change on disk.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         Self::open_with_options(path, &OpenOptions::default())
     }
 
-    /// Open an encrypted PDF from a filesystem path using its password.
+    /// Open an encrypted PDF from a filesystem path using its password (native targets only).
+    ///
+    /// The file is memory-mapped rather than copied into memory, so it must remain unchanged
+    /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
+    /// is still alive. Use [`PdfDocument::from_bytes_with_password`] if the file may change on disk.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self, Error> {
         Self::open_with_options(
@@ -305,7 +313,11 @@ impl PdfDocument {
         )
     }
 
-    /// Open a PDF from a filesystem path with explicit [`OpenOptions`].
+    /// Open a PDF from a filesystem path with explicit [`OpenOptions`] (native targets only).
+    ///
+    /// The file is memory-mapped rather than copied into memory, so it must remain unchanged
+    /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
+    /// is still alive. Use [`PdfDocument::from_bytes_with_options`] if the file may change on disk.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_with_options(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Self, Error> {
         let doc = pageful::Document::open_with_password(path, &options.password)
@@ -339,12 +351,20 @@ impl PdfDocument {
 }
 
 /// Open a PDF from a filesystem path (native targets only).
+///
+/// The file is memory-mapped rather than copied into memory, so it must remain unchanged
+/// and must not be truncated on disk while the returned [`PdfDocument`] or any [`Page`]
+/// read from it is still alive. Use [`open_bytes`] if the file may change on disk.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open(path: impl AsRef<Path>) -> Result<PdfDocument, Error> {
     PdfDocument::open(path)
 }
 
-/// Open an encrypted PDF from a filesystem path using its password.
+/// Open an encrypted PDF from a filesystem path using its password (native targets only).
+///
+/// The file is memory-mapped rather than copied into memory, so it must remain unchanged
+/// and must not be truncated on disk while the returned [`PdfDocument`] or any [`Page`]
+/// read from it is still alive. Use [`open_bytes_with_password`] if the file may change on disk.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<PdfDocument, Error> {
     PdfDocument::open_with_password(path, password)

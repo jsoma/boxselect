@@ -19,13 +19,19 @@ boxselect.initSync({ module: fs.readFileSync(path.join(distDir, "boxselect_bg.wa
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-// Element-only page keeps `words === undefined`
+// Element-only page keeps `words === undefined` and accepts camelCase strokeColor/fillColor
 const plainPage = boxselect.Page.fromElements(
-  [{ kind: "text", bbox: [0, 0, 40, 12], text: "Core only", color: "red" }],
+  [
+    { kind: "text", bbox: [0, 0, 40, 12], text: "Core only", color: "red" },
+    { kind: "line", bbox: [0, 20, 80, 20], stroked: true, strokeColor: "#ff0000", linewidth: 1 },
+    { kind: "rect", bbox: [0, 30, 40, 45], filled: true, fillColor: "#0000ff" },
+  ],
   100,
   50
 );
 assert.equal(plainPage.find('text[color~=red]:contains("Core")').text, "Core only");
+assert.equal(plainPage.find("line[stroke_color~=red]").stroked, true);
+assert.equal(plainPage.find("rect[color~=blue]").filled, true);
 assert.equal(plainPage.words, undefined);
 assert.equal(plainPage.links, undefined);
 assert.equal(plainPage.pictures, undefined);

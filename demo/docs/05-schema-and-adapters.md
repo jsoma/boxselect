@@ -12,38 +12,31 @@ Only `kind` and `bbox` are required on each element. Omit any field your PDF or 
 | `font` | `string?` | Font name (`fontname` is also accepted as an input alias). |
 | `size` | `number?` | Font size in page units. |
 | `bold`, `italic` | `bool?` | Tri-state: `null` matches `[!bold]` and `:not(:bold)`, never `[bold=false]`. |
-| `color` / `fill_color` | `color?` | Text color or shape fill color. |
-| `stroke_color` | `color?` | Shape or line outline color. |
+| `color` / `fill_color` | `color?` | Text color or shape fill color. Triples with every value in `0..=1` (including `[1, 1, 1]` = white) are unit floats; use `"#rrggbb"` hex strings for unambiguous 0–255 RGB values. |
+| `stroke_color` | `color?` | Shape or line outline color (JS also accepts `strokeColor` and `fillColor`). |
 | `filled`, `stroked` | `bool?` | Whether a shape or line is filled or stroked. |
 | `linewidth`, `confidence` | `number?` | Line stroke thickness / OCR confidence score. |
 | `source` | `string?` | Origin tag such as `"native"` or `"ocr"`. |
 | `direction` | `"ltr" \| "rtl" \| "vertical"?` | Writing direction (`"ttb"` and `"btt"` also normalize to `"vertical"`). |
 | `attrs` | `object?` | Arbitrary custom key-value pairs (`tag`, `type`, `underline`, `strike`, `highlight`, `checked`, etc.). |
 
-## Building elements from your PDF or OCR library
+## Opening PDFs and using adapters
 
-`boxselect` does not parse PDFs itself. Map your existing extractor's boxes into canonical dicts/objects and pass them to `Page`. Use `infer_style_from_font` / `inferStyleFromFont` when you want opt-in bold/italic inference from PDF font names.
+Open PDFs directly with `boxselect.open()` (Python, JS/WASM, and Rust), or pass pages from `pdfplumber`, `PyMuPDF`, `madder`, or custom OCR/box providers:
 
 ```python
-import pdfplumber
 import boxselect
 
+# Built-in PDF opening
+with boxselect.open("tenement-inspection.pdf") as pdf:
+    page = pdf[0]
+    hit = page.find('text[color~=red]:starts-with("INS-")')
+
+# Or adapt an existing pdfplumber / PyMuPDF page
+import pdfplumber
+
 with pdfplumber.open("tenement-inspection.pdf") as pdf:
-    p = pdf.pages[0]
-    elements = []
-    for w in p.extract_words(extra_attrs=["fontname", "size", "non_stroking_color"]):
-        bold, italic = boxselect.infer_style_from_font(w.get("fontname") or "")
-        elements.append({
-            "kind": "text",
-            "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]],
-            "text": w["text"],
-            "font": w.get("fontname"),
-            "size": w.get("size"),
-            "bold": bold,
-            "italic": italic,
-            "color": w.get("non_stroking_color"),
-        })
-    page = boxselect.Page(elements, width=p.width, height=p.height)
+    page = boxselect.from_pdfplumber(pdf.pages[0])
 ```
 
 ```js

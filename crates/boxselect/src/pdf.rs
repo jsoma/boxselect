@@ -41,7 +41,7 @@ pub(crate) fn color_from_pageful(color: &pageful::Color) -> Option<[u8; 3]> {
 ///
 /// `Up` and `Down` are vertical; `Right` and `Left` are horizontal, with `Rtl` inferred
 /// from right-to-left script characters in `text`.
-pub(crate) fn word_direction(direction: pageful::Direction, text: &str) -> Dir {
+pub fn word_direction(direction: pageful::Direction, text: &str) -> Dir {
     match direction {
         pageful::Direction::Up | pageful::Direction::Down => Dir::Vertical,
         pageful::Direction::Right | pageful::Direction::Left => {
@@ -54,7 +54,7 @@ pub(crate) fn word_direction(direction: pageful::Direction, text: &str) -> Dir {
     }
 }
 
-/// Options for opening a PDF with [`PdfDocument`].
+/// Options for opening a PDF with [`open`], [`open_bytes`], or [`PdfDocument`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenOptions {
     /// Password for an encrypted PDF (empty for unencrypted PDFs).
@@ -63,19 +63,27 @@ pub struct OpenOptions {
     pub words: bool,
 }
 
-/// Convert a [`pageful::Page`] into canonical `boxselect` [`Element`] values.
-///
-/// Joins adjacent words into phrases with [`pageful::join_words`] so multi-word
-/// `:contains(...)` queries behave consistently across PDF readers, then appends
-/// rectangles and lines. Pass `single_words = true` to [`pageful_to_elements_with_words`]
-/// to keep individual words as `text` elements.
-pub fn pageful_to_elements(page: &pageful::Page) -> Vec<Element> {
-    pageful_to_elements_with_words(page, false)
+impl OpenOptions {
+    /// Build options with the given password and default phrase joining.
+    pub fn with_password(password: impl Into<String>) -> Self {
+        Self {
+            password: password.into(),
+            words: false,
+        }
+    }
+
+    /// Build options selecting single words (`words = true`) or joined phrases (`words = false`).
+    pub fn with_words(words: bool) -> Self {
+        Self {
+            password: String::new(),
+            words,
+        }
+    }
 }
 
 /// Convert a [`pageful::Page`] into canonical `boxselect` [`Element`] values, choosing
 /// between joined phrases (`single_words = false`) and single words (`single_words = true`).
-pub fn pageful_to_elements_with_words(page: &pageful::Page, single_words: bool) -> Vec<Element> {
+pub fn pageful_to_elements(page: &pageful::Page, single_words: bool) -> Vec<Element> {
     let text_items: Cow<'_, [pageful::Word]> = if single_words {
         Cow::Borrowed(&page.words)
     } else {
@@ -210,19 +218,12 @@ pub fn pageful_to_elements_with_words(page: &pageful::Page, single_words: bool) 
     elements
 }
 
-/// Build a [`Page`] from a [`pageful::Page`], retaining the original [`pageful::Page`]
-/// (single words, letters, lines, rects, and rendering handle).
-pub fn page_from_pageful(page: pageful::Page) -> Result<Page, Error> {
-    page_from_pageful_with_words(page, false)
-}
-
 /// Build a [`Page`] from a [`pageful::Page`], choosing between joined phrases
-/// (`single_words = false`) and single words (`single_words = true`) as `text` elements.
-pub fn page_from_pageful_with_words(
-    page: pageful::Page,
-    single_words: bool,
-) -> Result<Page, Error> {
-    let elements = pageful_to_elements_with_words(&page, single_words);
+/// (`single_words = false`) and single words (`single_words = true`) as `text` elements
+/// while retaining the underlying [`pageful::Page`] (single words, letters, lines, rects,
+/// and rendering handle).
+pub fn page_from_pageful(page: pageful::Page, single_words: bool) -> Result<Page, Error> {
+    let elements = pageful_to_elements(&page, single_words);
     let width = page.bbox.x1.max(0.0);
     let height = page.bbox.bottom.max(0.0);
     let mut out = Page::new(elements, Some(width), Some(height))?;
@@ -242,13 +243,8 @@ impl PdfDocument {
         Self { doc, single_words }
     }
 
-    /// Open a PDF from bytes in memory (works on native and `wasm32`).
-    pub fn from_bytes<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<Self, Error> {
-        Self::from_bytes_with_options(bytes, &OpenOptions::default())
-    }
-
     /// Open a PDF from shared bytes in memory without copying them.
-    pub fn from_shared_with_options<T: AsRef<[u8]> + Send + Sync + 'static>(
+    pub fn from_shared<T: AsRef<[u8]> + Send + Sync + 'static>(
         bytes: Arc<T>,
         options: &OpenOptions,
     ) -> Result<Self, Error> {
@@ -260,22 +256,8 @@ impl PdfDocument {
         })
     }
 
-    /// Open an encrypted PDF from memory using its password.
-    pub fn from_bytes_with_password<'a>(
-        bytes: impl Into<Cow<'a, [u8]>>,
-        password: &str,
-    ) -> Result<Self, Error> {
-        Self::from_bytes_with_options(
-            bytes,
-            &OpenOptions {
-                password: password.to_string(),
-                words: false,
-            },
-        )
-    }
-
-    /// Open a PDF from bytes in memory with explicit [`OpenOptions`].
-    pub fn from_bytes_with_options<'a>(
+    /// Open a PDF from bytes in memory (works on native and `wasm32`).
+    pub fn from_bytes<'a>(
         bytes: impl Into<Cow<'a, [u8]>>,
         options: &OpenOptions,
     ) -> Result<Self, Error> {
@@ -293,33 +275,7 @@ impl PdfDocument {
     /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
     /// is still alive. Use [`PdfDocument::from_bytes`] if the file may change on disk.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_with_options(path, &OpenOptions::default())
-    }
-
-    /// Open an encrypted PDF from a filesystem path using its password (native targets only).
-    ///
-    /// The file is memory-mapped rather than copied into memory, so it must remain unchanged
-    /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
-    /// is still alive. Use [`PdfDocument::from_bytes_with_password`] if the file may change on disk.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self, Error> {
-        Self::open_with_options(
-            path,
-            &OpenOptions {
-                password: password.to_string(),
-                words: false,
-            },
-        )
-    }
-
-    /// Open a PDF from a filesystem path with explicit [`OpenOptions`] (native targets only).
-    ///
-    /// The file is memory-mapped rather than copied into memory, so it must remain unchanged
-    /// and must not be truncated on disk while this `PdfDocument` or any [`Page`] read from it
-    /// is still alive. Use [`PdfDocument::from_bytes_with_options`] if the file may change on disk.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_with_options(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Self, Error> {
+    pub fn open(path: impl AsRef<Path>, options: &OpenOptions) -> Result<Self, Error> {
         let doc = pageful::Document::open_with_password(path, &options.password)
             .map_err(map_pageful_err)?;
         Ok(Self {
@@ -336,7 +292,7 @@ impl PdfDocument {
     /// Read page *index* (0-based) as a [`Page`] with single words and rendering attached.
     pub fn page(&self, index: usize) -> Result<Page, Error> {
         let pf_page = self.doc.page(index).map_err(map_pageful_err)?;
-        page_from_pageful_with_words(pf_page, self.single_words)
+        page_from_pageful(pf_page, self.single_words)
     }
 
     /// Iterate over every page in this document in order.
@@ -356,31 +312,16 @@ impl PdfDocument {
 /// and must not be truncated on disk while the returned [`PdfDocument`] or any [`Page`]
 /// read from it is still alive. Use [`open_bytes`] if the file may change on disk.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open(path: impl AsRef<Path>) -> Result<PdfDocument, Error> {
-    PdfDocument::open(path)
-}
-
-/// Open an encrypted PDF from a filesystem path using its password (native targets only).
-///
-/// The file is memory-mapped rather than copied into memory, so it must remain unchanged
-/// and must not be truncated on disk while the returned [`PdfDocument`] or any [`Page`]
-/// read from it is still alive. Use [`open_bytes_with_password`] if the file may change on disk.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<PdfDocument, Error> {
-    PdfDocument::open_with_password(path, password)
+pub fn open(path: impl AsRef<Path>, options: &OpenOptions) -> Result<PdfDocument, Error> {
+    PdfDocument::open(path, options)
 }
 
 /// Open a PDF from bytes in memory.
-pub fn open_bytes<'a>(bytes: impl Into<Cow<'a, [u8]>>) -> Result<PdfDocument, Error> {
-    PdfDocument::from_bytes(bytes)
-}
-
-/// Open an encrypted PDF from bytes in memory using its password.
-pub fn open_bytes_with_password<'a>(
+pub fn open_bytes<'a>(
     bytes: impl Into<Cow<'a, [u8]>>,
-    password: &str,
+    options: &OpenOptions,
 ) -> Result<PdfDocument, Error> {
-    PdfDocument::from_bytes_with_password(bytes, password)
+    PdfDocument::from_bytes(bytes, options)
 }
 
 impl Page {

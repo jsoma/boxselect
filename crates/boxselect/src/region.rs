@@ -1,15 +1,14 @@
 //! Generative directional region builder (`Page`, `Match`, and `Region`).
 //!
-//! Mirrors `natural_pdf/elements/_directional.py` in pure Rust:
 //! - `Page::find` / `Page::find_all` (and `Region::find` / `Region::find_all`) return
 //!   [`Match`] handles pinned to an exact element index and enclosing scope. Calling
 //!   `Match::below`, `above`, `left`, or `right` generates a [`Region`] whose `bbox` is
 //!   usable even when zero elements match inside, supporting `.expand(...)`, `.find(...)`,
 //!   `.find_all(...)`, and `.select_indices(selector, overlap)`.
-//! - Defaults match `natural-pdf`: `include_source = false`, `include_endpoint = true`,
-//!   `cross_size = Full` for `Below`/`Above`, `cross_size = Element` for `Left`/`Right`;
-//!   missing `until` extends to the current scope/page edge.
-//! - Primary-edge inclusivity and capping guards (#26909, #26928, #27096, #27101):
+//! - Defaults: `include_source = false`, `include_endpoint = true`, `cross_size = Full` for
+//!   `Below`/`Above`, `cross_size = Element` for `Left`/`Right`; missing `until` extends to
+//!   the current scope/page edge.
+//! - Primary-edge inclusivity and capping guards:
 //!   - `start_inclusive = include_source`, distinguishing zero-height horizontal rules and
 //!     zero-width vertical rules even at `offset = 0.0` across `Center`, `Full`, and `Partial`.
 //!   - `end_inclusive = include_endpoint` ONLY when an `until` endpoint actually stops the region
@@ -148,7 +147,7 @@ pub struct Region {
     pub endpoint_idx: Option<usize>,
     pub edges: EdgeInclusivity,
     /// When constructed inside a parent scope without expanding past it, membership is intersected
-    /// with these allowed indices (#26928). Shared via `Arc` so cloning bands/matches is O(1) (#27703).
+    /// with these allowed indices. Shared via `Arc` so cloning bands/matches is O(1).
     parent_scope: Option<Arc<HashSet<usize>>>,
 }
 

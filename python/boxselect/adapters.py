@@ -113,28 +113,29 @@ def _adapt_madder_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
             if isinstance(val, bool):
                 attrs[flag] = val
 
-        out.append(
-            {
-                "kind": kind,
-                "bbox": bbox,
-                "text": getattr(el, "text", None),
-                "font": font,
-                "size": float(el.size) if getattr(el, "size", None) is not None else None,
-                "bold": bold,
-                "italic": italic,
-                "color": color,
-                "stroke_color": stroke_color,
-                "filled": filled,
-                "stroked": stroked,
-                "linewidth": linewidth,
-                "source": str(source) if source is not None else None,
-                "direction": direction,
-                "confidence": (
-                    float(el.confidence) if getattr(el, "confidence", None) is not None else None
-                ),
-                "attrs": attrs,
-            }
-        )
+        item: Dict[str, Any] = {
+            "kind": kind,
+            "bbox": bbox,
+            "text": getattr(el, "text", None),
+            "font": font,
+            "size": float(el.size) if getattr(el, "size", None) is not None else None,
+            "bold": bold,
+            "italic": italic,
+            "color": color,
+            "stroke_color": stroke_color,
+            "filled": filled,
+            "stroked": stroked,
+            "linewidth": linewidth,
+            "source": str(source) if source is not None else None,
+            "direction": direction,
+            "confidence": (
+                float(el.confidence) if getattr(el, "confidence", None) is not None else None
+            ),
+            "attrs": attrs,
+        }
+        if getattr(el, "split_left", False):
+            item["_split_left"] = True
+        out.append(item)
     return out
 
 
@@ -203,6 +204,7 @@ def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, A
     phrases: List[Dict[str, Any]] = []
     last_line: Any = None
     for line, word in words:
+        split_left = bool(word.pop("_split_left", False))
         last = phrases[-1] if phrases else None
         if last is not None and line == last_line:
             (ax0, atop, ax1, abottom), (bx0, btop, bx1, bbottom) = last["bbox"], word["bbox"]
@@ -216,13 +218,18 @@ def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, A
             if (
                 last.get("text") is not None
                 and word.get("text") is not None
-                and all(last.get(k) == word.get(k) for k in ("font", "color", "bold", "italic", "source"))
+                and all(
+                    last.get(k) == word.get(k)
+                    for k in ("font", "color", "bold", "italic", "source", "direction", "attrs")
+                )
                 and abs(eff_last_size - eff_word_size) <= slack
                 and (line is not None or abs(abottom - bbottom) <= slack)
                 and across + down <= eff_word_size / 3
             ):
-                last["text"] += " " + word["text"]
+                last["text"] += ("" if split_left else " ") + word["text"]
                 last["bbox"] = [min(ax0, bx0), min(atop, btop), max(ax1, bx1), max(abottom, bbottom)]
+                lc, wc = last.get("confidence"), word.get("confidence")
+                last["confidence"] = min(lc, wc) if (lc is not None and wc is not None) else None
                 continue
         phrases.append(word)
         last_line = line
@@ -271,16 +278,20 @@ def from_pymupdf(pdf_page: Any) -> Page:
 
     for drawing in pdf_page.get_drawings():
         stroke, fill = drawing.get("color"), drawing.get("fill")
-        width = float(drawing.get("width") or 0.0)
+        raw_width = drawing.get("width")
+        width = 0.0 if raw_width is None else float(raw_width)
         for item in drawing["items"]:
             if item[0] == "l":
+                if stroke is None:
+                    continue
                 (xa, ya), (xb, yb) = item[1] * turn, item[2] * turn
                 elements.append(
                     {
                         "kind": "line",
                         "bbox": [min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)],
                         "stroke_color": stroke,
-                        "linewidth": width or 1.0,
+                        "stroked": True,
+                        "linewidth": width,
                     }
                 )
             elif item[0] in ("re", "qu"):
@@ -326,6 +337,7 @@ def from_pdfplumber(pdf_page: Any) -> Page:
         words.append((None if word["upright"] else i, element))
     elements = _join_words(words)
     for rect in pdf_page.rects:
+        raw_lw = rect.get("linewidth")
         elements.append(
             {
                 "kind": "rect",
@@ -334,16 +346,19 @@ def from_pdfplumber(pdf_page: Any) -> Page:
                 "stroke_color": rect["stroking_color"] if rect["stroke"] else None,
                 "filled": bool(rect["fill"]),
                 "stroked": bool(rect["stroke"]),
-                "linewidth": float(rect["linewidth"] or 0),
+                "linewidth": 0.0 if raw_lw is None else float(raw_lw),
             }
         )
     for line in pdf_page.lines:
+        raw_lw = line.get("linewidth")
+        stroked = bool(line.get("stroke", line.get("stroking_color") is not None))
         elements.append(
             {
                 "kind": "line",
                 "bbox": box(line),
-                "stroke_color": line["stroking_color"],
-                "linewidth": float(line["linewidth"] or 1),
+                "stroke_color": line["stroking_color"] if stroked else None,
+                "stroked": stroked,
+                "linewidth": 1.0 if raw_lw is None else float(raw_lw),
             }
         )
     return Page(

@@ -192,8 +192,8 @@ Only `kind` and `bbox` are required. Leave out any field your PDF or OCR tool do
 | `font` | `string?` | Font name (`fontname` also works in the Python adapter). |
 | `size` | `number?` | Font size in page units. |
 | `bold`, `italic` | `bool?` | Tri-state: `None`/`null` means unknown (matches `:not(:bold)` and `[!bold]`, does not match `[bold=false]`). |
-| `color` / `fill_color` | `color?` | Text color or shape fill. Accepts CSS names/hex (`"red"`, `"#f00"`), grey (`0.5` or `[1.0]`), RGB (`[255, 0, 0]` or `[1, 0, 0]`), or CMYK (`[0, 0, 0, 1]`). |
-| `stroke_color` | `color?` | Shape or line outline color (same formats as `color`). |
+| `color` / `fill_color` | `color?` | Text color or shape fill. Accepts CSS names/hex (`"red"`, `"#f00"`, `"#010101"`), grey (`0.5` or `[1.0]`), RGB (`[255, 0, 0]` or unit `0..1` triples such as `[1, 1, 1]` = white, matching `pdfplumber`; use hex strings for unambiguous 0–255 colors), or CMYK (`[0, 0, 0, 1]`). |
+| `stroke_color` | `color?` | Shape or line outline color (same formats as `color`; JS also accepts `strokeColor` / `fillColor`). |
 | `filled`, `stroked` | `bool?` | Whether a shape or line is filled or stroked. |
 | `linewidth`, `confidence` | `number?` | Line stroke thickness / OCR confidence. |
 | `source` | `string?` | Where the element came from (such as `"native"` or `"ocr"`). |

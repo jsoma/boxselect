@@ -274,29 +274,13 @@ class Match:
     def right(self, **kwargs: Any) -> Region:
         return self.direction_region("right", **kwargs)
 
-    def _render_bbox(self, dpi: float) -> Tuple[float, float, float, float]:
-        x0, top, x1, bottom = self.bbox
-        if self.kind != "line" or not math.isfinite(dpi) or dpi <= 0:
-            return (x0, top, x1, bottom)
-        lw = self.linewidth if (self.linewidth is not None and math.isfinite(self.linewidth) and self.linewidth > 0) else 0.0
-        pad = max(0.5 * lw, 0.5 * (72.0 / dpi))
-        w = x1 - x0
-        h = bottom - top
-        if w == 0.0 and h == 0.0:
-            return (x0 - pad, top - pad, x1 + pad, bottom + pad)
-        if h <= 1.0 and w > h:
-            return (x0, top - pad, x1, bottom + pad)
-        if w <= 1.0 and h > w:
-            return (x0 - pad, top, x1 + pad, bottom)
-        return (x0 - pad, top - pad, x1 + pad, bottom + pad)
-
     def render(self, dpi: float = 144.0) -> Any:
         """Render this match's bounding box at *dpi* pixels per inch (requires a PDF-backed page)."""
-        return self._page.render(dpi, area=self._render_bbox(float(dpi)))
+        return self._page._render_element(self._index, float(dpi))
 
     def render_png(self, dpi: float = 144.0) -> bytes:
         """Render this match's bounding box as PNG bytes at *dpi* pixels per inch."""
-        return self._page.render_png(dpi, area=self._render_bbox(float(dpi)))
+        return self._page._render_element_png(self._index, float(dpi))
 
 
 class Region:
@@ -475,6 +459,14 @@ class Page:
         parts = self._source_parts()
         return None if parts is None else parts[5]
 
+    @staticmethod
+    def _wrap_rendered(data: bytes, width: int, height: int, mode: str) -> Any:
+        try:
+            from PIL import Image
+        except ImportError:
+            return memoryview(data).cast("B", (height, width, len(mode)))
+        return Image.frombytes(mode, (width, height), data)
+
     def render(
         self,
         dpi: float = 144.0,
@@ -488,11 +480,7 @@ class Page:
         """
         area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
         data, width, height, mode = self._inner.render(float(dpi), area=area_arg)
-        try:
-            from PIL import Image
-        except ImportError:
-            return memoryview(data).cast("B", (height, width, len(mode)))
-        return Image.frombytes(mode, (width, height), data)
+        return self._wrap_rendered(data, width, height, mode)
 
     def render_png(
         self,
@@ -503,6 +491,13 @@ class Page:
         """Render the page (or *area*) as PNG bytes at *dpi* pixels per inch."""
         area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
         return bytes(self._inner.render_png(float(dpi), area=area_arg))
+
+    def _render_element(self, index: int, dpi: float) -> Any:
+        data, width, height, mode = self._inner.render_element(index, dpi)
+        return self._wrap_rendered(data, width, height, mode)
+
+    def _render_element_png(self, index: int, dpi: float) -> bytes:
+        return bytes(self._inner.render_element_png(index, dpi))
 
     @property
     def elements(self) -> List[Dict[str, Any]]:

@@ -186,3 +186,105 @@ def test_madder_independent_italic_direction_and_page_snapshot():
     assert [m.text for m in phrase_page.find_all("text")] == ["Plants for sale", "Price"]
 
     assert rescale_normalized_bbox([0.1, 0.2, 0.5, 0.8], 100.0, 200.0) == [10.0, 40.0, 50.0, 160.0]
+
+
+def test_non_ascii_font_names_and_decoration_precedence():
+    for name in ("宋体", "微软雅黑", "Минчо"):
+        assert boxselect.infer_style_from_font(name) == (False, False)
+
+    # Top-level canonical flag wins over alias, matching Rust/JS RawElement; explicit attrs wins last
+    page = boxselect.Page(
+        [
+            {
+                "kind": "text",
+                "bbox": [0, 0, 40, 12],
+                "text": "PrimaryTrue",
+                "underline": True,
+                "underlined": False,
+            },
+            {
+                "kind": "text",
+                "bbox": [0, 20, 40, 32],
+                "text": "PrimaryFalse",
+                "underline": False,
+                "underlined": True,
+            },
+            {
+                "kind": "text",
+                "bbox": [0, 40, 40, 52],
+                "text": "AttrsWins",
+                "underline": False,
+                "attrs": {"underline": True},
+            },
+        ]
+    )
+    assert page.select_indices("text:underlined") == [0, 2]
+
+
+def test_madder_join_words_split_left_and_decorations():
+    w1 = SimpleNamespace(x0=10.0, top=10.0, x1=32.0, bottom=22.0, text="Sold", size=12.0, split_left=False)
+    w2 = SimpleNamespace(x0=32.0, top=10.0, x1=52.0, bottom=22.0, text="out", size=12.0, split_left=True)
+    w3 = SimpleNamespace(
+        x0=54.0, top=10.0, x1=80.0, bottom=22.0, text="now", size=12.0, underline=True
+    )
+    mp = boxselect.from_madder(
+        SimpleNamespace(bbox=(0.0, 0.0, 200.0, 50.0), words=(w1, w2, w3), rects=(), lines=())
+    )
+    assert [m.text for m in mp.find_all("text")] == ["Soldout", "now"]
+    assert mp.select_indices("text:underlined") == [1]
+
+
+def test_pdfplumber_and_pymupdf_line_stroked_and_hairline_width():
+    plumber_page = SimpleNamespace(
+        bbox=(0.0, 0.0, 200.0, 100.0),
+        extract_words=lambda **kwargs: [],
+        rects=[
+            {
+                "x0": 10,
+                "top": 10,
+                "x1": 50,
+                "bottom": 30,
+                "fill": False,
+                "stroke": True,
+                "non_stroking_color": None,
+                "stroking_color": (0, 0, 0),
+                "linewidth": 0,
+            }
+        ],
+        lines=[
+            {
+                "x0": 10,
+                "top": 50,
+                "x1": 150,
+                "bottom": 50,
+                "stroke": True,
+                "stroking_color": (1, 0, 0),
+                "linewidth": 0,
+            }
+        ],
+    )
+    pp = boxselect.from_pdfplumber(plumber_page)
+    assert pp.select_indices("line[stroked=true][linewidth=0]") == [1]
+    assert pp.select_indices("rect[stroked=true][linewidth=0]") == [0]
+
+    class Pt:
+        def __init__(self, x, y):
+            self.x, self.y = x, y
+
+        def __mul__(self, _mat):
+            return (self.x, self.y)
+
+    pymupdf_page = SimpleNamespace(
+        rotation=0,
+        rotation_matrix=None,
+        rect=SimpleNamespace(width=200.0, height=100.0),
+        get_text=lambda *args, **kwargs: {"blocks": []},
+        get_drawings=lambda: [
+            {"color": (0, 0, 0), "fill": None, "width": 0.0, "items": [("l", Pt(10, 40), Pt(100, 40))]},
+            {"color": None, "fill": (0.9, 0.9, 0.9), "width": 0.0, "items": [("l", Pt(10, 60), Pt(100, 60))]},
+        ],
+    )
+    mp = boxselect.from_pymupdf(pymupdf_page)
+    assert len(mp.find_all("line")) == 1
+    assert mp.select_indices("line[stroked=true][linewidth=0]") == [0]
+

@@ -5,10 +5,11 @@
 //!   objects and validates finite non-inverted edges via [`BBox::new`].
 //! - `Kind` deserializes from plain strings (`"text"`, `"word"`, `"table"`, etc.) or
 //!   `{"custom": "..."}` objects.
-//! - `Element::color` / `Element::stroke` accept CSS color strings (`"#f00"`, `"red"`),
-//!   scalar grey (`0.5`), 1-element grey (`[0.5]`), 3-element RGB (`[255, 0, 0]` or unit
-//!   floats with fractional components), and 4-element CMYK (`[0, 0, 0, 1]`); unrecognized
-//!   values yield `None` rather than rejecting the page.
+//! - `Element::color` / `Element::stroke_color` accept CSS color strings (`"#f00"`, `"red"`),
+//!   scalar grey (`0.5`), 1-element grey (`[0.5]`), 3-element RGB (triples whose components all
+//!   sit in `0..=1` are unit floats, so `[1, 1, 1]` / `(1, 1, 1)` is white matching pdfplumber;
+//!   use `"#rrggbb"` hex strings for unambiguous 0–255 colors), and 4-element CMYK
+//!   (`[0, 0, 0, 1]`); unrecognized values yield `None` rather than rejecting the page.
 //! - `Element::attrs` silently skips `null` entries.
 
 use std::collections::BTreeMap;
@@ -502,11 +503,11 @@ struct RawElement {
     italic: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     color: Option<[u8; 3]>,
-    #[serde(default, deserialize_with = "deserialize_opt_color")]
+    #[serde(default, alias = "fillColor", deserialize_with = "deserialize_opt_color")]
     fill_color: Option<[u8; 3]>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     fill: Option<[u8; 3]>,
-    #[serde(default, deserialize_with = "deserialize_opt_color")]
+    #[serde(default, alias = "strokeColor", deserialize_with = "deserialize_opt_color")]
     stroke_color: Option<[u8; 3]>,
     #[serde(default, deserialize_with = "deserialize_opt_color")]
     stroke: Option<[u8; 3]>,

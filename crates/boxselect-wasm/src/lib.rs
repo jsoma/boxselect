@@ -11,11 +11,12 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use boxselect::{
-    format_hex, infer_style_from_font as core_infer_style, ocr_score as core_ocr_score, BBox,
-    CrossSize, Dir, Direction, Element, Error, OpenOptions, Overlap, Page as CorePage,
-    PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions, Selector,
+    format_hex, infer_style_from_font as core_infer_style, ocr_score as core_ocr_score,
+    word_direction, BBox, CrossSize, Dir, Direction, Element, Error, OpenOptions, Overlap,
+    Page as CorePage, PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions,
+    Selector,
 };
-use pageful::{Color as PfColor, Direction as PfDirection, ImageBuf};
+use pageful::{Color as PfColor, ImageBuf};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -47,8 +48,10 @@ export interface ElementInput {
   italic?: boolean | null;
   color?: ColorInput | null;
   fill_color?: ColorInput | null;
+  fillColor?: ColorInput | null;
   fill?: ColorInput | boolean | null;
   stroke_color?: ColorInput | null;
+  strokeColor?: ColorInput | null;
   stroke?: ColorInput | boolean | null;
   filled?: boolean | null;
   stroked?: boolean | null;
@@ -786,7 +789,7 @@ impl Page {
                 color: w.color.as_ref().map(JsPdfColor::from_pf),
                 is_ocr: w.is_ocr,
                 split_left: w.split_left,
-                direction: pf_dir_str(w.direction, &w.text),
+                direction: word_direction(w.direction, &w.text).as_str(),
                 underline: w.underline,
                 strike: w.strike,
                 highlight: w.highlight,
@@ -1017,19 +1020,6 @@ fn parse_open_opts(options: Option<JsOpenOptionsInput>) -> Result<OpenOptions, J
     })
 }
 
-fn pf_dir_str(dir: PfDirection, text: &str) -> &'static str {
-    match dir {
-        PfDirection::Up | PfDirection::Down => "vertical",
-        PfDirection::Right | PfDirection::Left => {
-            if pageful::rtl::contains_rtl(text) {
-                "rtl"
-            } else {
-                "ltr"
-            }
-        }
-    }
-}
-
 #[derive(Serialize)]
 #[serde(untagged)]
 enum JsPdfColor<'a> {
@@ -1192,6 +1182,6 @@ impl PdfDocument {
 #[wasm_bindgen]
 pub fn open(bytes: &[u8], options: Option<JsOpenOptionsInput>) -> Result<PdfDocument, JsValue> {
     let opts = parse_open_opts(options)?;
-    let doc = CorePdfDocument::from_bytes_with_options(bytes, &opts).map_err(js_core_err)?;
+    let doc = CorePdfDocument::from_bytes(bytes, &opts).map_err(js_core_err)?;
     Ok(PdfDocument { doc: Some(doc) })
 }

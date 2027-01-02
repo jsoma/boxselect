@@ -224,13 +224,13 @@ pub fn infer_style_from_font(font_name: &str) -> FontStyle {
     } else {
         let stripped = strip_vendor_suffixes(clean);
         // Handle compact Windows TTF names like "ArialBD", "TimesBI", "ArialIT"
-        let compact_suffix = if stripped.len() > 4 {
-            let tail = &stripped[stripped.len() - 2..];
-            let prev = stripped.as_bytes()[stripped.len() - 3];
-            if prev.is_ascii_lowercase() && matches!(tail, "BD" | "Bd" | "BI" | "IT" | "It") {
-                Some(tail.to_ascii_lowercase())
-            } else {
-                None
+        let bytes = stripped.as_bytes();
+        let compact_suffix = if bytes.len() > 4 && bytes[bytes.len() - 3].is_ascii_lowercase() {
+            match &bytes[bytes.len() - 2..] {
+                b"BD" | b"Bd" => Some("bd".to_string()),
+                b"BI" => Some("bi".to_string()),
+                b"IT" | b"It" => Some("it".to_string()),
+                _ => None,
             }
         } else {
             None
@@ -251,6 +251,40 @@ pub fn infer_style_from_font(font_name: &str) -> FontStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handles_non_ascii_font_names_without_panicking() {
+        for name in ["宋体", "微软雅黑", "Минчо", "ABCDEF+宋体"] {
+            assert_eq!(
+                infer_style_from_font(name),
+                FontStyle {
+                    bold: Some(false),
+                    italic: Some(false),
+                }
+            );
+        }
+        assert_eq!(
+            infer_style_from_font("ArialBD"),
+            FontStyle {
+                bold: Some(true),
+                italic: Some(false),
+            }
+        );
+        assert_eq!(
+            infer_style_from_font("TimesBI"),
+            FontStyle {
+                bold: Some(true),
+                italic: Some(true),
+            }
+        );
+        assert_eq!(
+            infer_style_from_font("ArialIT"),
+            FontStyle {
+                bold: Some(false),
+                italic: Some(true),
+            }
+        );
+    }
 
     #[test]
     fn recognizes_subset_bold_and_italic() {

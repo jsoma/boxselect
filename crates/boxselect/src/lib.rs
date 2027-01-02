@@ -37,11 +37,10 @@ pub use parser::{
     MAX_PARSE_DEPTH,
 };
 #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
-pub use pdf::{open, open_with_password};
+pub use pdf::open;
 #[cfg(feature = "pdf")]
 pub use pdf::{
-    open_bytes, open_bytes_with_password, page_from_pageful, page_from_pageful_with_words,
-    pageful_to_elements, pageful_to_elements_with_words, OpenOptions, PdfDocument,
+    open_bytes, page_from_pageful, pageful_to_elements, word_direction, OpenOptions, PdfDocument,
 };
 pub use region::{CrossSize, Direction, EdgeInclusivity, Match, Page, Region, RegionOptions};
 pub use style::{infer_style_from_font, is_opaque_font_name, strip_subset_prefix, FontStyle};

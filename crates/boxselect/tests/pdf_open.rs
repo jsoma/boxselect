@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use boxselect::{
-    open, open_bytes, page_from_pageful, pageful_to_elements, BBox, Dir, RegionOptions, Selector,
+    open, open_bytes, page_from_pageful, pageful_to_elements, BBox, Dir, OpenOptions,
+    RegionOptions, Selector,
 };
 
 fn sample_pdf() -> PathBuf {
@@ -24,7 +25,7 @@ fn links_pictures_pdf() -> PathBuf {
 
 #[test]
 fn open_links_and_pictures_and_query_selectors() {
-    let doc = open(links_pictures_pdf()).expect("open links_pictures.pdf");
+    let doc = open(links_pictures_pdf(), &OpenOptions::default()).expect("open links_pictures.pdf");
     let page = doc.page(0).expect("page 0");
 
     let pics = page.pictures().expect("pictures attached");
@@ -56,7 +57,7 @@ fn open_links_and_pictures_and_query_selectors() {
 
 #[test]
 fn render_horizontal_and_vertical_line_matches() {
-    let doc = open(lines_pdf()).expect("open lines.pdf");
+    let doc = open(lines_pdf(), &OpenOptions::default()).expect("open lines.pdf");
     let page = doc.page(0).expect("page 0");
     let sel_h = Selector::parse("line[horizontal]").unwrap();
     let sel_v = Selector::parse("line[vertical]").unwrap();
@@ -106,14 +107,14 @@ fn render_horizontal_and_vertical_line_matches() {
 
 #[test]
 fn open_password_protected_pdf() {
-    let err = open(locked_pdf())
+    let err = open(locked_pdf(), &OpenOptions::default())
         .err()
         .expect("missing password should fail");
     assert!(
         err.to_string().contains("password"),
         "unexpected error: {err}"
     );
-    let err = boxselect::open_with_password(locked_pdf(), "wrong")
+    let err = open(locked_pdf(), &OpenOptions::with_password("wrong"))
         .err()
         .expect("wrong password should fail");
     assert!(
@@ -121,7 +122,7 @@ fn open_password_protected_pdf() {
         "unexpected error: {err}"
     );
 
-    let doc = boxselect::open_with_password(locked_pdf(), "thyme").expect("valid password");
+    let doc = open(locked_pdf(), &OpenOptions::with_password("thyme")).expect("valid password");
     let page = doc.page(0).expect("page 0");
     let sel = Selector::parse("text").unwrap();
     assert_eq!(
@@ -132,7 +133,7 @@ fn open_password_protected_pdf() {
 
 #[test]
 fn open_sample_pdf_and_run_readme_queries() {
-    let doc = open(sample_pdf()).expect("open sample pdf");
+    let doc = open(sample_pdf(), &OpenOptions::default()).expect("open sample pdf");
     assert_eq!(doc.page_count(), 1);
     let page = doc.page(0).expect("read page 0");
     assert!(page.width > 500.0 && page.height > 700.0);
@@ -172,14 +173,8 @@ fn open_sample_pdf_and_run_readme_queries() {
     assert!(words.len() > page.find_all(&sel_text).unwrap().len());
 
     // Opening with `words: true` exposes single unjoined words directly as `text` elements.
-    let doc_words = boxselect::PdfDocument::open_with_options(
-        sample_pdf(),
-        &boxselect::OpenOptions {
-            password: String::new(),
-            words: true,
-        },
-    )
-    .expect("open with words=true");
+    let doc_words = boxselect::PdfDocument::open(sample_pdf(), &OpenOptions::with_words(true))
+        .expect("open with words=true");
     let words_page = doc_words.page(0).expect("page 0 with words=true");
     let texts: Vec<&str> = words_page
         .find_all(&sel_text)
@@ -196,7 +191,7 @@ fn open_sample_pdf_and_run_readme_queries() {
 #[test]
 fn open_bytes_and_render_full_and_area() {
     let bytes = std::fs::read(sample_pdf()).expect("read pdf bytes");
-    let doc = open_bytes(bytes).expect("open from bytes");
+    let doc = open_bytes(bytes, &OpenOptions::default()).expect("open from bytes");
     assert!(doc.page(1).is_err());
 
     let page = doc.page(0).expect("page 0");
@@ -252,13 +247,13 @@ fn direction_and_decoration_flags_map_from_pageful() {
     let pf_page = pageful::Page::builder([0.0, 0.0, 200.0, 120.0])
         .words(words)
         .build();
-    let elems = pageful_to_elements(&pf_page);
+    let elems = pageful_to_elements(&pf_page, false);
     assert_eq!(elems.len(), 3);
     assert_eq!(elems[0].direction, Some(Dir::Ltr));
     assert_eq!(elems[1].direction, Some(Dir::Vertical));
     assert_eq!(elems[2].direction, Some(Dir::Rtl));
 
-    let page = page_from_pageful(pf_page).unwrap();
+    let page = page_from_pageful(pf_page, false).unwrap();
     assert_eq!(
         page.select_indices(&Selector::parse("text:underlined").unwrap())
             .unwrap(),

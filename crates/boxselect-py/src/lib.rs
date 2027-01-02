@@ -159,7 +159,7 @@ fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
     if let Some(v) = dict_get_non_none(d, "italic")? {
         el.italic = Some(v.extract()?);
     }
-    for key in ["color", "fill_color", "fill"] {
+    for key in ["color", "fill_color", "fillColor", "fill"] {
         if let Some(v) = dict_get_non_none(d, key)? {
             if let Some(rgb) = py_to_color(&v)? {
                 el.color = Some(rgb);
@@ -167,7 +167,7 @@ fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
             }
         }
     }
-    for key in ["stroke_color", "stroke"] {
+    for key in ["stroke_color", "strokeColor", "stroke"] {
         if let Some(v) = dict_get_non_none(d, key)? {
             if let Some(rgb) = py_to_color(&v)? {
                 el.stroke_color = Some(rgb);
@@ -200,21 +200,6 @@ fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
     }
 
     let mut attrs = BTreeMap::new();
-    for (top_key, canonical_key) in [
-        ("underline", "underline"),
-        ("underlined", "underline"),
-        ("strike", "strike"),
-        ("strikethrough", "strike"),
-        ("highlight", "highlight"),
-        ("highlighted", "highlight"),
-        ("checked", "checked"),
-    ] {
-        if let Some(v) = d.get_item(top_key)? {
-            if v.is_instance_of::<PyBool>() {
-                attrs.insert(canonical_key.to_string(), Value::Bool(v.extract()?));
-            }
-        }
-    }
     if let Some(v) = d.get_item("attrs")? {
         if let Ok(ad) = v.cast::<PyDict>() {
             for (k, val) in ad.iter() {
@@ -223,6 +208,31 @@ fn py_dict_to_element(obj: &Bound<'_, PyAny>) -> PyResult<Element> {
                     attrs.insert(ks, parsed);
                 }
             }
+        }
+    }
+    for (primary, alias, canonical) in [
+        ("underline", Some("underlined"), "underline"),
+        ("strike", Some("strikethrough"), "strike"),
+        ("highlight", Some("highlighted"), "highlight"),
+        ("checked", None, "checked"),
+    ] {
+        let mut flag_val: Option<bool> = None;
+        if let Some(v) = d.get_item(primary)? {
+            if v.is_instance_of::<PyBool>() {
+                flag_val = Some(v.extract()?);
+            }
+        }
+        if flag_val.is_none() {
+            if let Some(alias_key) = alias {
+                if let Some(v) = d.get_item(alias_key)? {
+                    if v.is_instance_of::<PyBool>() {
+                        flag_val = Some(v.extract()?);
+                    }
+                }
+            }
+        }
+        if let Some(b) = flag_val {
+            attrs.entry(canonical.to_string()).or_insert(Value::Bool(b));
         }
     }
     el.attrs = attrs;
@@ -469,19 +479,6 @@ fn pageful_color_to_py<'py>(
     })
 }
 
-fn word_dir_str(dir: pageful::Direction, text: &str) -> &'static str {
-    match dir {
-        pageful::Direction::Up | pageful::Direction::Down => "vertical",
-        pageful::Direction::Right | pageful::Direction::Left => {
-            if pageful::rtl::contains_rtl(text) {
-                "rtl"
-            } else {
-                "ltr"
-            }
-        }
-    }
-}
-
 #[pyclass(name = "Page")]
 struct PyPage {
     page: Arc<Page>,
@@ -523,7 +520,7 @@ impl PyPage {
                 pageful_color_to_py(py, &w.color)?,
                 w.is_ocr,
                 w.split_left,
-                word_dir_str(w.direction, &w.text),
+                boxselect::word_direction(w.direction, &w.text).as_str(),
                 w.underline,
                 w.strike,
                 w.highlight,
@@ -641,6 +638,47 @@ impl PyPage {
         Ok(PyBytes::new(py, &png))
     }
 
+    #[pyo3(signature = (index, dpi=144.0))]
+    fn render_element<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+        dpi: f32,
+    ) -> PyResult<(Bound<'py, PyBytes>, usize, usize, &'static str)> {
+        let page = Arc::clone(&self.page);
+        let image = py
+            .detach(|| page.render_element(index, dpi))
+            .map_err(map_err)?;
+        let mode = match image.format {
+            pageful::PixelFormat::Gray => "L",
+            pageful::PixelFormat::Rgb => "RGB",
+            pageful::PixelFormat::Rgba => "RGBA",
+        };
+        Ok((
+            PyBytes::new(py, &image.data),
+            image.width,
+            image.height,
+            mode,
+        ))
+    }
+
+    #[pyo3(signature = (index, dpi=144.0))]
+    fn render_element_png<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+        dpi: f32,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let page = Arc::clone(&self.page);
+        let png = py
+            .detach(|| {
+                let image = page.render_element(index, dpi)?;
+                image.to_png().map_err(|e| Error::Pdf(e.to_string()))
+            })
+            .map_err(map_err)?;
+        Ok(PyBytes::new(py, &png))
+    }
+
     #[getter]
     fn width(&self) -> f64 {
         self.page.width
@@ -743,7 +781,7 @@ fn open_pdf(
         words,
     };
     let doc = py
-        .detach(|| PdfDocument::from_shared_with_options(Arc::new(data), &opts))
+        .detach(|| PdfDocument::from_shared(Arc::new(data), &opts))
         .map_err(map_err)?;
     Ok(PyDocument { doc })
 }

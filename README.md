@@ -13,7 +13,7 @@ rect > text:bold
 text[font='Comic Sans'][size=max()]
 ```
 
-Once you've selected an element you can use **spatial navigation** to find other content on the page. You might ask for content below headers, find values to the right of labels, or a hundred other things.
+Once you've selected an element you can use **spatial navigation** to find other content on the page. You might ask for content below headers, find values to the right of labels, join content across columns or tables, and a hundred other things.
 
 Just supply positioned elements from your favorite tooling – `pdfplumber`, `PyMuPDF`, `pdf.js`, `hayro`, `PDFium`, `Poppler`, `PDFBox`, `PdfPig`, AWS Textract, Azure Document Intelligence, Tesseract, RapidOCR, `natural-pdf`, *literally anything else* – and use 2D selector queries to pick out the pieces you're interested in.
 

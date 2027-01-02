@@ -215,12 +215,14 @@ Find a starting element with `page.find(...)` (or `region.find(...)`), then move
 
 `boxselect.open()` returns a `Document` whose pages load on demand. Use `margins()`, `crop()`, `columns()`, slices (`pdf[1:]`), and `+` to build a lazy `Flow` across pages and columns, then run selectors, cross-page `.below()`/`.above()`, and `.sections()` across segment boundaries.
 
+![Two-page, two-column bulletin showing margins trimmed, banner anchor, and reading-order columns 1 through 4](https://raw.githubusercontent.com/jsoma/boxselect/main/assets/readme-flow-columns.png)
+
 ```python
 import boxselect
 
 with boxselect.open("newsletter.pdf") as pdf:
     # Strip running headers and footers lazily across every page
-    body_pages = pdf.margins(top=45, bottom=45)
+    body_pages = pdf.margins(top=50, bottom=50)
 
     # Full-width banner on page 1, then two columns across all pages
     title = pdf[0].find("text[size=max()]")
@@ -232,6 +234,8 @@ with boxselect.open("newsletter.pdf") as pdf:
     # Split into logical sections across column and page breaks
     articles = body.sections('text:starts-with("Article")')
 ```
+
+![Same two-page spread split into three color-coded sections across column and page breaks](https://raw.githubusercontent.com/jsoma/boxselect/main/assets/readme-flow-sections.png)
 
 Pass an integer count (`columns(2, gutter=12)`) or explicit x-coordinate cuts (`columns([0, 290, 612])`).
 

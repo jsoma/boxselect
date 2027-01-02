@@ -312,12 +312,12 @@ impl PdfDocument {
         self.doc.render_page(index, dpi).map_err(map_pageful_err)
     }
 
-    /// Return a lazy multi-page [`Flow`] covering page indices `start..end` (clamped to page count).
+    /// Return a lazy multi-page [`Flow`](crate::Flow) covering page indices `start..end` (clamped to page count).
     pub fn pages_range(&self, start: usize, end: usize) -> crate::flow::Flow {
         crate::flow::Flow::from_pdf_range(self.clone(), start, end)
     }
 
-    /// Trim uniform margins off every page lazily, returning a [`Flow`].
+    /// Trim uniform margins off every page lazily, returning a [`Flow`](crate::Flow).
     pub fn margins(
         &self,
         top: f64,
@@ -328,12 +328,12 @@ impl PdfDocument {
         crate::flow::Flow::from_pdf(self.clone()).margins(top, bottom, left, right)
     }
 
-    /// Crop every page lazily to *bbox*, returning a [`Flow`].
+    /// Crop every page lazily to *bbox*, returning a [`Flow`](crate::Flow).
     pub fn crop(&self, bbox: BBox) -> crate::flow::Flow {
         crate::flow::Flow::from_pdf(self.clone()).crop(bbox)
     }
 
-    /// Split every page lazily into columns in left-to-right reading order, returning a [`Flow`].
+    /// Split every page lazily into columns in left-to-right reading order, returning a [`Flow`](crate::Flow).
     pub fn columns(
         &self,
         spec: impl Into<crate::flow::Columns>,
@@ -370,12 +370,12 @@ impl PdfDocument {
         crate::flow::Flow::from_pdf(self.clone()).find_all(selector)
     }
 
-    /// Materialize every page as a [`FlowPart`].
+    /// Materialize every page as a [`FlowPart`](crate::FlowPart).
     pub fn parts(&self) -> Result<Vec<crate::flow::FlowPart>, Error> {
         crate::flow::Flow::from_pdf(self.clone()).parts()
     }
 
-    /// Stack all pages vertically into a single virtual [`StackedPage`].
+    /// Stack all pages vertically into a single virtual [`StackedPage`](crate::StackedPage).
     pub fn stack(&self) -> Result<crate::flow::StackedPage, Error> {
         crate::flow::Flow::from_pdf(self.clone()).stack()
     }

@@ -1,7 +1,7 @@
 //! Multi-page and multi-segment [`Flow`], navigable [`FlowMatch`], and virtual [`StackedPage`].
 //!
 //! A [`Flow`] is an ordered sequence of rectangular page segments (backed by in-memory [`Page`]
-//! values or lazy [`PdfDocument`](crate::PdfDocument) page references). Selectors evaluate
+//! values or lazy [`PdfDocument`] page references). Selectors evaluate
 //! spatial clauses within each segment's own page coordinates while positional clauses
 //! (`:first`, `:last`, `:nth`, `:slice`, `:limit`), `:ocr`, `,` unions, and aggregates
 //! (`size=max()`, `avg()`, `median()`, `mode()`, `closest(...)`) operate across the whole flow

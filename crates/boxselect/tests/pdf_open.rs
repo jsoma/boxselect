@@ -14,6 +14,60 @@ fn locked_pdf() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/locked.pdf")
 }
 
+fn lines_pdf() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/lines.pdf")
+}
+
+#[test]
+fn render_horizontal_and_vertical_line_matches() {
+    let doc = open(lines_pdf()).expect("open lines.pdf");
+    let page = doc.page(0).expect("page 0");
+    let sel_h = Selector::parse("line[horizontal]").unwrap();
+    let sel_v = Selector::parse("line[vertical]").unwrap();
+
+    let h_lines = page.find_all(&sel_h).unwrap();
+    assert_eq!(h_lines.len(), 2);
+    for m in &h_lines {
+        assert_eq!(m.element().bbox.top, m.element().bbox.bottom);
+        let img = m.render(144.0).expect("render horizontal line");
+        assert_eq!(img.width, 320);
+        let expected_h = if m.element().linewidth.unwrap_or(0.0) > 1.0 {
+            4
+        } else {
+            1
+        };
+        assert_eq!(img.height, expected_h);
+        assert!(img
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[0] < 250 || px[1] < 250 || px[2] < 250));
+        assert!(img.to_png().unwrap().starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    let v_lines = page.find_all(&sel_v).unwrap();
+    assert_eq!(v_lines.len(), 2);
+    for m in &v_lines {
+        assert_eq!(m.element().bbox.x0, m.element().bbox.x1);
+        let img = m.render(144.0).expect("render vertical line");
+        assert_eq!(img.height, 240);
+        let expected_w = if m.element().linewidth.unwrap_or(0.0) > 1.0 {
+            4
+        } else {
+            1
+        };
+        assert_eq!(img.width, expected_w);
+        assert!(img
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[0] < 250 || px[1] < 250 || px[2] < 250));
+        assert!(img.to_png().unwrap().starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+}
+
 #[test]
 fn open_password_protected_pdf() {
     let err = open(locked_pdf())

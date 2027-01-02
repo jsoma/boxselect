@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import cached_property
 import json
+import math
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 from boxselect import _core
@@ -271,13 +272,29 @@ class Match:
     def right(self, **kwargs: Any) -> Region:
         return self.direction_region("right", **kwargs)
 
+    def _render_bbox(self, dpi: float) -> Tuple[float, float, float, float]:
+        x0, top, x1, bottom = self.bbox
+        if self.kind != "line" or not math.isfinite(dpi) or dpi <= 0:
+            return (x0, top, x1, bottom)
+        lw = self.linewidth if (self.linewidth is not None and math.isfinite(self.linewidth) and self.linewidth > 0) else 0.0
+        pad = max(0.5 * lw, 0.5 * (72.0 / dpi))
+        w = x1 - x0
+        h = bottom - top
+        if w == 0.0 and h == 0.0:
+            return (x0 - pad, top - pad, x1 + pad, bottom + pad)
+        if h <= 1.0 and w > h:
+            return (x0, top - pad, x1, bottom + pad)
+        if w <= 1.0 and h > w:
+            return (x0 - pad, top, x1 + pad, bottom)
+        return (x0 - pad, top - pad, x1 + pad, bottom + pad)
+
     def render(self, dpi: float = 144.0) -> Any:
         """Render this match's bounding box at *dpi* pixels per inch (requires a PDF-backed page)."""
-        return self._page.render(dpi, area=self.bbox)
+        return self._page.render(dpi, area=self._render_bbox(float(dpi)))
 
     def render_png(self, dpi: float = 144.0) -> bytes:
         """Render this match's bounding box as PNG bytes at *dpi* pixels per inch."""
-        return self._page.render_png(dpi, area=self.bbox)
+        return self._page.render_png(dpi, area=self._render_bbox(float(dpi)))
 
 
 class Region:

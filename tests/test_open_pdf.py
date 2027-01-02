@@ -12,6 +12,7 @@ import boxselect
 ROOT = Path(__file__).parent.parent
 SAMPLE = ROOT / "demo" / "samples" / "tenement-inspection"
 LOCKED = ROOT / "tests" / "fixtures" / "locked.pdf"
+LINES = ROOT / "tests" / "fixtures" / "lines.pdf"
 
 
 def test_open_matches_sample_page_and_readme_queries():
@@ -114,3 +115,39 @@ def test_open_render_page_area_match_and_region():
     assert label is not None
     assert label.render_png(72).startswith(b"\x89PNG\r\n\x1a\n")
     assert label.right(until="text").render_png(72).startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_open_render_horizontal_and_vertical_line_matches():
+    page = boxselect.open(LINES)[0]
+    h_lines = page.find_all("line[horizontal]")
+    v_lines = page.find_all("line[vertical]")
+    assert len(h_lines) == 2
+    assert len(v_lines) == 2
+
+    for m in h_lines:
+        # Selector bbox remains unchanged (zero height)
+        assert m.bbox[1] == m.bbox[3]
+        assert m.render_png(144).startswith(b"\x89PNG\r\n\x1a\n")
+        img = m.render(144)
+        expected_h = 4 if (m.linewidth or 0) > 1.0 else 1
+        if hasattr(img, "size"):
+            assert img.size == (320, expected_h)
+            raw = img.tobytes()
+        else:
+            assert img.shape[:2] == (expected_h, 320)
+            raw = img.tobytes()
+        assert any(raw[i] < 250 or raw[i + 1] < 250 or raw[i + 2] < 250 for i in range(0, len(raw), 4))
+
+    for m in v_lines:
+        # Selector bbox remains unchanged (zero width)
+        assert m.bbox[0] == m.bbox[2]
+        assert m.render_png(144).startswith(b"\x89PNG\r\n\x1a\n")
+        img = m.render(144)
+        expected_w = 4 if (m.linewidth or 0) > 1.0 else 1
+        if hasattr(img, "size"):
+            assert img.size == (expected_w, 240)
+            raw = img.tobytes()
+        else:
+            assert img.shape[:2] == (240, expected_w)
+            raw = img.tobytes()
+        assert any(raw[i] < 250 or raw[i + 1] < 250 or raw[i + 2] < 250 for i in range(0, len(raw), 4))

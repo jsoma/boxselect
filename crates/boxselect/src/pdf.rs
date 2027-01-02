@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::color::parse_color;
 use crate::error::Error;
 use crate::geometry::{color_from_numeric_seq, BBox, Dir, Element, Kind, Value};
-use crate::region::Page;
+use crate::region::{Match, Page};
 use crate::style::infer_style_from_font;
 
 fn map_pageful_err(err: pageful::Error) -> Error {
@@ -349,5 +349,47 @@ impl Page {
         };
         let pf_box = pageful::BBox::new(area.x0, area.top, area.x1, area.bottom);
         src.render_area(pf_box, dpi).map_err(map_pageful_err)
+    }
+}
+
+/// Compute the drawing area for a matched element, expanding zero-thickness or thin line matches
+/// by half their stroke width on each side (at least one pixel of thickness at *dpi*) while
+/// leaving the selector bbox unchanged.
+pub(crate) fn match_render_bbox(el: &Element, dpi: f32) -> Result<BBox, Error> {
+    if !dpi.is_finite() || dpi <= 0.0 {
+        return Err(Error::Pdf(format!("the page cannot be drawn at {dpi} dpi")));
+    }
+    let b = el.bbox;
+    if el.kind != Kind::Line {
+        return Ok(b);
+    }
+    let lw = el
+        .linewidth
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(0.0);
+    let min_half = 0.5 * (72.0 / f64::from(dpi));
+    let pad = (0.5 * lw).max(min_half);
+    let w = b.width();
+    let h = b.height();
+    let (x0, top, x1, bottom) = if w == 0.0 && h == 0.0 {
+        (b.x0 - pad, b.top - pad, b.x1 + pad, b.bottom + pad)
+    } else if h <= 1.0 && w > h {
+        (b.x0, b.top - pad, b.x1, b.bottom + pad)
+    } else if w <= 1.0 && h > w {
+        (b.x0 - pad, b.top, b.x1 + pad, b.bottom)
+    } else {
+        (b.x0 - pad, b.top - pad, b.x1 + pad, b.bottom + pad)
+    };
+    BBox::new(x0, top, x1, bottom)
+}
+
+impl Match<'_> {
+    /// Render this match's bounding box at *dpi* pixels per inch (requires a PDF-backed page).
+    ///
+    /// For line matches, expands the drawing area by half the stroke width on both sides
+    /// (with at least one pixel of thickness at *dpi*) without changing [`Element::bbox`].
+    pub fn render(&self, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        let area = match_render_bbox(self.element(), dpi)?;
+        self.page.render_area(area, dpi)
     }
 }

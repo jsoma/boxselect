@@ -13,6 +13,7 @@ const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), ".
 const distDir = process.env.BOXSELECT_NPM_DIR || path.join(rootDir, "dist", "npm");
 const samplePdfPath = path.join(rootDir, "demo", "samples", "tenement-inspection.pdf");
 const lockedPdfPath = path.join(rootDir, "tests", "fixtures", "locked.pdf");
+const linesPdfPath = path.join(rootDir, "tests", "fixtures", "lines.pdf");
 
 // 1. Verify core works in complete isolation when `pdf.js` and `boxselect_pdf.wasm` do NOT exist.
 const coreOnlyDir = fs.mkdtempSync(path.join(os.tmpdir(), "boxselect-core-only-"));
@@ -51,6 +52,49 @@ const lockedPage = lockedDoc.page(0);
 assert.equal(lockedPage.find("text").text, "Secret Plant");
 lockedPage.free();
 lockedDoc.close();
+
+// Horizontal and vertical line matches render with stroke padding (at least 1 px) while bbox stays unchanged
+const linesDoc = await boxselect.open(fs.readFileSync(linesPdfPath));
+const linesPage = linesDoc.page(0);
+const hLines = linesPage.findAll("line[horizontal]");
+const vLines = linesPage.findAll("line[vertical]");
+assert.equal(hLines.length, 2);
+assert.equal(vLines.length, 2);
+const PNG_MAGIC_EARLY = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+for (const m of hLines) {
+  assert.equal(m.bbox[1], m.bbox[3]);
+  const img = m.render(144);
+  assert.equal(img.width, 320);
+  assert.equal(img.height, m.linewidth > 1 ? 4 : 1);
+  let hasInk = false;
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (img.data[i] < 250 || img.data[i + 1] < 250 || img.data[i + 2] < 250) {
+      hasInk = true;
+      break;
+    }
+  }
+  assert.ok(hasInk, "expected rendered horizontal line to contain ink pixels");
+  assert.deepEqual(Array.from(img.png().slice(0, 8)), PNG_MAGIC_EARLY);
+  m.free();
+}
+for (const m of vLines) {
+  assert.equal(m.bbox[0], m.bbox[2]);
+  const img = m.render(144);
+  assert.equal(img.height, 240);
+  assert.equal(img.width, m.linewidth > 1 ? 4 : 1);
+  let hasInk = false;
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (img.data[i] < 250 || img.data[i + 1] < 250 || img.data[i + 2] < 250) {
+      hasInk = true;
+      break;
+    }
+  }
+  assert.ok(hasInk, "expected rendered vertical line to contain ink pixels");
+  assert.deepEqual(Array.from(img.png().slice(0, 8)), PNG_MAGIC_EARLY);
+  m.free();
+}
+linesPage.free();
+linesDoc.close();
 
 const doc = await boxselect.open(pdfBytes);
 assert.equal(doc.pageCount, 1);

@@ -274,7 +274,34 @@ export class PdfMatch {
   right(options) { return new PdfRegion(this.#inner.right(options), this.#page); }
 
   render(dpi = 144) {
-    return this.#page.renderArea(this.bbox, dpi);
+    const d = assertDpi(dpi);
+    let [x0, top, x1, bottom] = this.bbox;
+    if (this.kind === "line") {
+      const lw = typeof this.linewidth === "number" && Number.isFinite(this.linewidth) && this.linewidth > 0
+        ? this.linewidth
+        : 0;
+      const pad = Math.max(0.5 * lw, 0.5 * (72 / d));
+      const w = x1 - x0;
+      const h = bottom - top;
+      if (w === 0 && h === 0) {
+        x0 -= pad;
+        top -= pad;
+        x1 += pad;
+        bottom += pad;
+      } else if (h <= 1 && w > h) {
+        top -= pad;
+        bottom += pad;
+      } else if (w <= 1 && h > w) {
+        x0 -= pad;
+        x1 += pad;
+      } else {
+        x0 -= pad;
+        top -= pad;
+        x1 += pad;
+        bottom += pad;
+      }
+    }
+    return this.#page.renderArea([x0, top, x1, bottom], d);
   }
 
   free() {

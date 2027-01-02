@@ -431,13 +431,17 @@ impl Region {
 /// so callers can inspect the match and move directionally from it.
 #[derive(Clone, Debug)]
 pub struct Match<'a> {
-    page: &'a Page,
+    pub(crate) page: &'a Page,
     scope: Option<Region>,
     scope_overlap: Overlap,
     index: usize,
 }
 
 impl<'a> Match<'a> {
+    pub fn page(&self) -> &'a Page {
+        self.page
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }

@@ -89,6 +89,18 @@ export class Flow {
         wasm.__wbg_flow_free(ptr, 0);
     }
     /**
+     * @param {ColumnsSpec} spec
+     * @param {number | null} [gutter]
+     * @returns {Flow}
+     */
+    columns(spec, gutter) {
+        const ret = wasm.flow_columns(this.__wbg_ptr, spec, !isLikeNone(gutter), isLikeNone(gutter) ? 0 : gutter);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
      * @param {Page} page
      * @returns {Flow}
      */
@@ -241,6 +253,22 @@ export class Flow {
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * @param {string} start
+     * @param {SectionOptionsInput | null} [options]
+     * @returns {Flow[]}
+     */
+    sections(start, options) {
+        const ptr0 = passStringToWasm0(start, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flow_sections(this.__wbg_ptr, ptr0, len0, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
     }
     /**
      * @returns {StackedPage}
@@ -788,6 +816,18 @@ export class Page {
         return v1;
     }
     /**
+     * @param {ColumnsSpec} spec
+     * @param {number | null} [gutter]
+     * @returns {Flow}
+     */
+    columns(spec, gutter) {
+        const ret = wasm.page_columns(this.__wbg_ptr, spec, !isLikeNone(gutter), isLikeNone(gutter) ? 0 : gutter);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
      * @param {string} direction
      * @param {number} source_idx
      * @param {RegionOptionsInput | null} [options]
@@ -929,6 +969,22 @@ export class Page {
         return RenderedImage.__wrap(ret[0]);
     }
     /**
+     * @param {string} start
+     * @param {SectionOptionsInput | null} [options]
+     * @returns {Flow[]}
+     */
+    sections(start, options) {
+        const ptr0 = passStringToWasm0(start, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.page_sections(this.__wbg_ptr, ptr0, len0, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
      * @param {BBoxInput} bbox
      * @param {string} query
      * @param {string | null} [overlap]
@@ -1018,6 +1074,18 @@ export class PdfDocument {
     }
     close() {
         wasm.pdfdocument_close(this.__wbg_ptr);
+    }
+    /**
+     * @param {ColumnsSpec} spec
+     * @param {number | null} [gutter]
+     * @returns {Flow}
+     */
+    columns(spec, gutter) {
+        const ret = wasm.pdfdocument_columns(this.__wbg_ptr, spec, !isLikeNone(gutter), isLikeNone(gutter) ? 0 : gutter);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
     }
     /**
      * @param {BBoxInput} bbox
@@ -1148,6 +1216,22 @@ export class PdfDocument {
         return v1;
     }
     /**
+     * @param {string} start
+     * @param {SectionOptionsInput | null} [options]
+     * @returns {Flow[]}
+     */
+    sections(start, options) {
+        const ptr0 = passStringToWasm0(start, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.pdfdocument_sections(this.__wbg_ptr, ptr0, len0, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
      * @returns {StackedPage}
      */
     stack() {
@@ -1188,6 +1272,18 @@ export class Region {
         var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
         return v1;
+    }
+    /**
+     * @param {ColumnsSpec} spec
+     * @param {number | null} [gutter]
+     * @returns {Flow}
+     */
+    columns(spec, gutter) {
+        const ret = wasm.region_columns(this.__wbg_ptr, spec, !isLikeNone(gutter), isLikeNone(gutter) ? 0 : gutter);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
     }
     /**
      * @param {string} direction
@@ -1298,6 +1394,22 @@ export class Region {
             throw takeFromExternrefTable0(ret[1]);
         }
         return RenderedImage.__wrap(ret[0]);
+    }
+    /**
+     * @param {string} start
+     * @param {SectionOptionsInput | null} [options]
+     * @returns {Flow[]}
+     */
+    sections(start, options) {
+        const ptr0 = passStringToWasm0(start, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.region_sections(this.__wbg_ptr, ptr0, len0, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
     }
     /**
      * @param {string} query
@@ -1773,6 +1885,10 @@ function __wbg_get_imports() {
         },
         __wbg_entries_7bb1459bd9b5c2b9: function(arg0) {
             const ret = Object.entries(arg0);
+            return ret;
+        },
+        __wbg_flow_new: function(arg0) {
+            const ret = Flow.__wrap(arg0);
             return ret;
         },
         __wbg_flowmatch_new: function(arg0) {

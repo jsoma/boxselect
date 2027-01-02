@@ -211,6 +211,35 @@ Find a starting element with `page.find(...)` (or `region.find(...)`), then move
 | `offset` | `0.0` | Gap (in page units) between the source element and the region edge. |
 | `cross_size` | `"full"` (`below`/`above`) or `"element"` (`left`/`right`) | Span the full page width/height or stay aligned to the source element. |
 
+## Multi-page, columns, and sections
+
+`boxselect.open()` returns a `Document` whose pages load on demand. Use `margins()`, `crop()`, `columns()`, slices (`pdf[1:]`), and `+` to build a lazy `Flow` across pages and columns, then run selectors, cross-page `.below()`/`.above()`, and `.sections()` across segment boundaries.
+
+```python
+import boxselect
+
+with boxselect.open("newsletter.pdf") as pdf:
+    # Strip running headers and footers lazily across every page
+    body_pages = pdf.margins(top=45, bottom=45)
+
+    # Full-width banner on page 1, then two columns across all pages
+    title = pdf[0].find("text[size=max()]")
+    body = title.below().columns(2) + pdf[1:].columns(2)
+
+    # Or, when the banner sits at the top of page 1:
+    body = body_pages.find("text[size=max()]").below().columns(2)
+
+    # Split into logical sections across column and page breaks
+    articles = body.sections('text:starts-with("Article")')
+```
+
+Pass an integer count (`columns(2, gutter=12)`) or explicit x-coordinate cuts (`columns([0, 290, 612])`).
+
+For downstream table and style tools:
+
+- **`flow.parts`** yields each physical page or column `Region`. Pair it with `madder.find_table(part)` and `madder.stitch_tables(...)` as the default path for multi-page tables (handles ruled page frames, repeated headers, and scanned x-drift).
+- **`flow.stack()`** builds a virtual page stacking all segments vertically (duck-typing a `Page` for `inkcue.styles(stacked)` and for borderless digital tables with sparse tail pages or blank continuation columns). Call `flow.locate(bbox)` or `stacked.locate(bbox)` to map any stacked box back to its physical page `Region`(s).
+
 ## FAQ
 
 ### I want to try it, but hate installing things!

@@ -5,7 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use boxselect::{BBox, CrossSize, Element, Flow, FlowPart, Kind, Page, RegionOptions, Selector};
+use boxselect::{
+    BBox, Columns, CrossSize, Element, Flow, FlowPart, Kind, Page, RegionOptions, SectionOptions,
+    Selector,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -50,15 +53,34 @@ struct ExpectedHit {
 }
 
 #[derive(Deserialize)]
+struct ColumnsSpec {
+    count: Option<usize>,
+    cuts: Option<Vec<f64>>,
+    #[serde(default)]
+    gutter: f64,
+}
+
+#[derive(Deserialize)]
+struct SectionsSpec {
+    start: String,
+    end: Option<String>,
+    include_start: Option<bool>,
+    include_end: Option<bool>,
+}
+
+#[derive(Deserialize)]
 struct FlowCase {
     name: String,
     pages: Vec<FlowPageSpec>,
     margins: Option<MarginsSpec>,
+    columns: Option<ColumnsSpec>,
+    sections: Option<SectionsSpec>,
     anchor_query: Option<String>,
     direction: Option<String>,
     direction_options: Option<DirOptsSpec>,
     query: String,
-    expected: Vec<ExpectedHit>,
+    expected: Option<Vec<ExpectedHit>>,
+    expected_sections: Option<Vec<Vec<String>>>,
 }
 
 #[test]
@@ -82,6 +104,16 @@ fn run_flow_json_compliance_suite() {
             flow = flow
                 .margins(m.top, m.bottom, m.left, m.right)
                 .unwrap_or_else(|e| panic!("{}: margins error: {e}", case.name));
+        }
+        if let Some(c) = case.columns {
+            let col_spec = match (c.count, c.cuts) {
+                (Some(n), None) => Columns::Count(n),
+                (None, Some(xs)) => Columns::Cuts(xs),
+                _ => panic!("{}: columns needs count or cuts", case.name),
+            };
+            flow = flow
+                .columns(col_spec, c.gutter)
+                .unwrap_or_else(|e| panic!("{}: columns error: {e}", case.name));
         }
         if let Some(anchor_q) = case.anchor_query {
             let anchor_sel = Selector::parse(&anchor_q).unwrap();
@@ -108,25 +140,53 @@ fn run_flow_json_compliance_suite() {
         }
 
         let sel = Selector::parse(&case.query).unwrap();
-        let hits = flow
-            .find_all(&sel)
-            .unwrap_or_else(|e| panic!("{}: find_all failed: {e}", case.name));
-        let got: Vec<(usize, usize, String)> = hits
-            .iter()
-            .map(|h| {
-                (
-                    h.segment_index(),
-                    h.index(),
-                    h.element().text.clone().unwrap_or_default(),
-                )
-            })
-            .collect();
-        let exp: Vec<(usize, usize, String)> = case
-            .expected
-            .into_iter()
-            .map(|e| (e.segment, e.index, e.text))
-            .collect();
-        assert_eq!(got, exp, "case {}", case.name);
+        if let Some(sec_spec) = case.sections {
+            let start_sel = Selector::parse(&sec_spec.start).unwrap();
+            let opts = SectionOptions {
+                end: sec_spec.end.map(|e| Selector::parse(&e).unwrap()),
+                include_start: sec_spec.include_start.unwrap_or(true),
+                include_end: sec_spec.include_end.unwrap_or(false),
+                ..Default::default()
+            };
+            let secs = flow
+                .sections(&start_sel, &opts)
+                .unwrap_or_else(|e| panic!("{}: sections failed: {e}", case.name));
+            let got: Vec<Vec<String>> = secs
+                .iter()
+                .map(|s| {
+                    s.find_all(&sel)
+                        .unwrap()
+                        .into_iter()
+                        .map(|h| h.element().text.clone().unwrap_or_default())
+                        .collect()
+                })
+                .collect();
+            let exp = case
+                .expected_sections
+                .unwrap_or_else(|| panic!("{}: missing expected_sections", case.name));
+            assert_eq!(got, exp, "case {}", case.name);
+        } else {
+            let hits = flow
+                .find_all(&sel)
+                .unwrap_or_else(|e| panic!("{}: find_all failed: {e}", case.name));
+            let got: Vec<(usize, usize, String)> = hits
+                .iter()
+                .map(|h| {
+                    (
+                        h.segment_index(),
+                        h.index(),
+                        h.element().text.clone().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            let exp: Vec<(usize, usize, String)> = case
+                .expected
+                .unwrap_or_else(|| panic!("{}: missing expected", case.name))
+                .into_iter()
+                .map(|e| (e.segment, e.index, e.text))
+                .collect();
+            assert_eq!(got, exp, "case {}", case.name);
+        }
     }
 }
 
@@ -604,4 +664,175 @@ fn flow_gemini_review_parity_and_cross_page_geometry_regressions() {
         })
         .unwrap();
     assert_eq!(z_below.len(), 1);
+
+    // #29367 Gemini non-blocking note: margin-clipped continuation heading (top=48..62, center=55
+    // inside top=50 margin) still stops cross-page below(until=...)
+    let mp0 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(10.0, 60.0, 90.0, 72.0).unwrap(), "Start"),
+                Element::text(BBox::new(10.0, 120.0, 90.0, 132.0).unwrap(), "Body0"),
+            ],
+            Some(200.0),
+            Some(200.0),
+        )
+        .unwrap(),
+    );
+    let mp1 = Arc::new(
+        Page::new(
+            vec![
+                Element::text(BBox::new(10.0, 48.0, 90.0, 62.0).unwrap(), "StopHeading"),
+                Element::text(BBox::new(10.0, 100.0, 90.0, 112.0).unwrap(), "AfterStop"),
+            ],
+            Some(200.0),
+            Some(200.0),
+        )
+        .unwrap(),
+    );
+    let mf = Flow::from_pages(vec![mp0, mp1])
+        .margins(50.0, 0.0, 0.0, 0.0)
+        .unwrap();
+    let m_below = mf
+        .find(&Selector::parse(r#"text:contains("Start")"#).unwrap())
+        .unwrap()
+        .unwrap()
+        .below(&RegionOptions {
+            until: Some(Selector::parse(r#"text:contains("StopHeading")"#).unwrap()),
+            include_source: false,
+            include_endpoint: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let m_texts: Vec<String> = m_below
+        .find_all(&Selector::parse("text").unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|m| m.element().text.clone().unwrap())
+        .collect();
+    assert_eq!(m_texts, vec!["Body0"]);
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn flow_columns_and_sections_multipage_newsletter_pdf() {
+    use boxselect::{OpenOptions, PdfDocument};
+
+    let pdf_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/newsletter_2col.pdf");
+    let doc = PdfDocument::open(&pdf_path, &OpenOptions::default()).unwrap();
+    assert_eq!(doc.pages_loaded_count(), 0);
+
+    // Building lazy columns loads 0 pages
+    let lazy_cols = doc.columns(2, 0.0).unwrap();
+    assert_eq!(lazy_cols.len(), 4);
+    assert_eq!(doc.pages_loaded_count(), 0);
+
+    // Validation errors on bad columns/gutter
+    assert!(doc.columns(0, 0.0).is_err());
+    assert!(doc.columns(2, -1.0).is_err());
+    assert!(doc.columns(vec![100.0], 0.0).is_err());
+    assert!(doc.columns(vec![300.0, 100.0], 0.0).is_err());
+    assert!(doc.columns(vec![0.0, 10.0, 612.0], 30.0).is_err());
+
+    // Composed flow: strip headers/footers, drop below full-width banner, then split into 2 columns
+    let body = doc
+        .margins(45.0, 45.0, 0.0, 0.0)
+        .unwrap()
+        .find(&Selector::parse(r#"text:contains("Spring Newsletter")"#).unwrap())
+        .unwrap()
+        .expect("Spring Newsletter")
+        .below(&RegionOptions::default())
+        .unwrap()
+        .columns(2, 0.0)
+        .unwrap();
+    assert_eq!(body.len(), 4);
+    // Page 1 was NOT loaded yet (only page 0 for find())!
+    assert_eq!(doc.pages_loaded_count(), 1);
+
+    let articles = body
+        .sections(
+            &Selector::parse(r#"text:starts-with("Article")"#).unwrap(),
+            &SectionOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(articles.len(), 3);
+
+    let text_sel = Selector::parse("text").unwrap();
+    let art_texts: Vec<Vec<String>> = articles
+        .iter()
+        .map(|sec| {
+            sec.find_all(&text_sel)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.element().text.clone().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        art_texts[0],
+        vec![
+            "Article 1: Parks",
+            "Art1-L1",
+            "Art1-L2",
+            "Art1-L3",
+            "Art1-L4",
+            "Art1-L5",
+            "Art1-R1",
+            "Art1-R2"
+        ]
+    );
+    assert_eq!(
+        art_texts[1],
+        vec![
+            "Article 2: Transit",
+            "Art2-R1",
+            "Art2-R2",
+            "Art2-P2L1",
+            "Art2-P2L2"
+        ]
+    );
+    assert_eq!(
+        art_texts[2],
+        vec![
+            "Article 3: Budget",
+            "Art3-L1",
+            "Art3-L2",
+            "Art3-R1",
+            "Art3-R2",
+            "END OF ISSUE"
+        ]
+    );
+
+    // Article 2 spans page 0 right col -> page 1 left col; stacking aligns both to x=0 and locate() maps back
+    let st = articles[1].stack().unwrap();
+    assert!(st.width() < 320.0);
+    let art2_p2 = st
+        .find(&Selector::parse(r#"text:contains("Art2-P2L1")"#).unwrap())
+        .unwrap()
+        .expect("Art2-P2L1");
+    let located = st.locate(art2_p2.bbox());
+    assert_eq!(located.len(), 1);
+    assert_eq!(located[0].page_index, Some(1));
+    assert!(located[0].region.bbox.x0 < 100.0);
+
+    // Sections with explicit `end` stops Article 3 before END OF ISSUE
+    let bounded = body
+        .sections(
+            &Selector::parse(r#"text:starts-with("Article")"#).unwrap(),
+            &SectionOptions {
+                end: Some(Selector::parse(r#"text:contains("END OF ISSUE")"#).unwrap()),
+                include_start: true,
+                include_end: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let art3_bounded: Vec<String> = bounded[2]
+        .find_all(&text_sel)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.element().text.clone().unwrap())
+        .collect();
+    assert!(!art3_bounded.iter().any(|t| t == "END OF ISSUE"));
+    assert_eq!(art3_bounded.last().map(String::as_str), Some("Art3-R2"));
 }

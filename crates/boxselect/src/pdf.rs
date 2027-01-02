@@ -333,6 +333,24 @@ impl PdfDocument {
         crate::flow::Flow::from_pdf(self.clone()).crop(bbox)
     }
 
+    /// Split every page lazily into columns in left-to-right reading order, returning a [`Flow`].
+    pub fn columns(
+        &self,
+        spec: impl Into<crate::flow::Columns>,
+        gutter: f64,
+    ) -> Result<crate::flow::Flow, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).columns(spec, gutter)
+    }
+
+    /// Partition this document into logical sections starting at every match of `start`.
+    pub fn sections(
+        &self,
+        start: &crate::ast::Selector,
+        opts: &crate::flow::SectionOptions,
+    ) -> Result<Vec<crate::flow::Flow>, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).sections(start, opts)
+    }
+
     /// Find the first matching element across all pages, loading pages lazily until found.
     ///
     /// Note: selectors containing whole-flow aggregates such as `[size=max()]` must inspect

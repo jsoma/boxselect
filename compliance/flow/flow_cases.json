@@ -327,6 +327,149 @@
         { "segment": 0, "index": 1, "text": "In Page 0" },
         { "segment": 1, "index": 0, "text": "In Page 1" }
       ]
+    },
+    {
+      "name": "equal_two_columns_reading_order",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "L1" },
+            { "kind": "text", "bbox": [110, 20, 180, 32], "text": "R1" },
+            { "kind": "text", "bbox": [10, 60, 80, 72], "text": "L2" },
+            { "kind": "text", "bbox": [110, 60, 180, 72], "text": "R2" }
+          ]
+        }
+      ],
+      "columns": { "count": 2, "gutter": 0 },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 0, "text": "L1" },
+        { "segment": 0, "index": 2, "text": "L2" },
+        { "segment": 1, "index": 1, "text": "R1" },
+        { "segment": 1, "index": 3, "text": "R2" }
+      ]
+    },
+    {
+      "name": "explicit_column_cuts_with_gutter",
+      "pages": [
+        {
+          "width": 300,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "ColA" },
+            { "kind": "text", "bbox": [98, 20, 102, 32], "text": "InGutter" },
+            { "kind": "text", "bbox": [130, 20, 280, 32], "text": "ColB" }
+          ]
+        }
+      ],
+      "columns": { "cuts": [0, 100, 300], "gutter": 20 },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 0, "text": "ColA" },
+        { "segment": 1, "index": 2, "text": "ColB" }
+      ]
+    },
+    {
+      "name": "column_boundary_center_no_duplicate",
+      "pages": [
+        {
+          "width": 200,
+          "height": 100,
+          "elements": [
+            { "kind": "text", "bbox": [90, 20, 110, 32], "text": "CenteredOnSplit" }
+          ]
+        }
+      ],
+      "columns": { "count": 2, "gutter": 0 },
+      "query": "text",
+      "expected": [
+        { "segment": 1, "index": 0, "text": "CenteredOnSplit" }
+      ]
+    },
+    {
+      "name": "sections_split_across_columns_and_pages",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "H1", "bold": true },
+            { "kind": "text", "bbox": [10, 60, 80, 72], "text": "B1-L" },
+            { "kind": "text", "bbox": [110, 20, 180, 32], "text": "B1-R" },
+            { "kind": "text", "bbox": [110, 80, 180, 92], "text": "H2", "bold": true },
+            { "kind": "text", "bbox": [110, 120, 180, 132], "text": "B2-R" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "B2-P2" }
+          ]
+        }
+      ],
+      "columns": { "count": 2, "gutter": 0 },
+      "sections": { "start": "text:bold", "include_start": true },
+      "query": "text",
+      "expected_sections": [
+        ["H1", "B1-L", "B1-R"],
+        ["H2", "B2-R", "B2-P2"]
+      ]
+    },
+    {
+      "name": "sections_with_explicit_end_and_include_flags",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 80, 22], "text": "Item 1", "bold": true },
+            { "kind": "text", "bbox": [10, 40, 80, 52], "text": "Val 1" },
+            { "kind": "text", "bbox": [10, 70, 80, 82], "text": "Subtotal 1" },
+            { "kind": "text", "bbox": [10, 95, 80, 107], "text": "Noise" },
+            { "kind": "text", "bbox": [10, 120, 80, 132], "text": "Item 2", "bold": true },
+            { "kind": "text", "bbox": [10, 150, 80, 162], "text": "Val 2" },
+            { "kind": "text", "bbox": [10, 180, 80, 192], "text": "Subtotal 2" }
+          ]
+        }
+      ],
+      "sections": {
+        "start": "text:bold",
+        "end": "text:starts-with(\"Subtotal\")",
+        "include_start": false,
+        "include_end": true
+      },
+      "query": "text",
+      "expected_sections": [
+        ["Val 1", "Subtotal 1"],
+        ["Val 2", "Subtotal 2"]
+      ]
+    },
+    {
+      "name": "sections_union_start_sorted_by_reading_order",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 80, 22], "text": "Intro" },
+            { "kind": "text", "bbox": [10, 40, 80, 52], "text": "Body 0" },
+            { "kind": "text", "bbox": [10, 80, 80, 92], "text": "Chapter 1" },
+            { "kind": "text", "bbox": [10, 110, 80, 122], "text": "Body 1" }
+          ]
+        }
+      ],
+      "sections": {
+        "start": "text:starts-with(\"Chapter\"), text:contains(\"Intro\")",
+        "include_start": true
+      },
+      "query": "text",
+      "expected_sections": [
+        ["Intro", "Body 0"],
+        ["Chapter 1", "Body 1"]
+      ]
     }
   ]
 }

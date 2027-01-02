@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use boxselect::{
     color_from_numeric_seq, format_hex, infer_style_from_font as core_infer_style,
-    ocr_score as core_ocr_score, parse_color, BBox, CrossSize, Dir, Direction, Element, Error,
-    Flow, FlowMatch, FlowPart, Kind, OpenOptions, Overlap, Page, PdfDocument, Region,
-    RegionOptions, Selector, StackedPage, Value,
+    ocr_score as core_ocr_score, parse_color, BBox, Columns, CrossSize, Dir, Direction, Element,
+    Error, Flow, FlowMatch, FlowPart, Kind, OpenOptions, Overlap, Page, PdfDocument, Region,
+    RegionOptions, SectionOptions, Selector, StackedPage, Value,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyIndexError, PyOSError, PyValueError};
@@ -530,6 +530,42 @@ impl PyDocument {
         })
     }
 
+    #[pyo3(signature = (spec, *, gutter=0.0))]
+    fn columns(&self, spec: &Bound<'_, PyAny>, gutter: f64) -> PyResult<PyFlow> {
+        let cols = parse_py_columns(spec)?;
+        let flow = self.doc.columns(cols, gutter).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    #[pyo3(signature = (start, end=None, *, include_start=true, include_end=false, overlap="center"))]
+    fn sections(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: Option<&Bound<'_, PyAny>>,
+        include_start: bool,
+        include_end: bool,
+        overlap: &str,
+    ) -> PyResult<Vec<PyFlow>> {
+        let start_sel = resolve_selector(start)?;
+        let end_sel = match end {
+            Some(e) if !e.is_none() => Some(resolve_selector(e)?),
+            _ => None,
+        };
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let opts = SectionOptions {
+            end: end_sel.map(|s| (*s).clone()),
+            include_start,
+            include_end,
+            overlap: ov,
+        };
+        let doc = self.doc.clone();
+        let secs = py
+            .detach(move || doc.sections(&start_sel, &opts))
+            .map_err(map_err)?;
+        Ok(secs.into_iter().map(|flow| PyFlow { flow }).collect())
+    }
+
     #[pyo3(signature = (query, *, overlap="center"))]
     fn find(
         &self,
@@ -918,6 +954,39 @@ impl PyPage {
     }
 }
 
+fn parse_py_columns(spec: &Bound<'_, PyAny>) -> PyResult<Columns> {
+    if spec.is_instance_of::<PyBool>() {
+        return Err(InvalidArgumentError::new_err(
+            "columns spec must be a positive integer or a sequence of x-coordinates, not bool",
+        ));
+    }
+    if let Ok(n) = spec.extract::<isize>() {
+        if n < 1 {
+            return Err(InvalidArgumentError::new_err(format!(
+                "column count must be at least 1, got {n}"
+            )));
+        }
+        return Ok(Columns::Count(n as usize));
+    }
+    if let Ok(seq) = spec.cast::<PySequence>() {
+        let len = seq.len()?;
+        let mut xs = Vec::with_capacity(len);
+        for i in 0..len {
+            let item = seq.get_item(i)?;
+            if item.is_instance_of::<PyBool>() {
+                return Err(InvalidArgumentError::new_err(
+                    "column boundaries must be finite numbers, not bool",
+                ));
+            }
+            xs.push(item.extract::<f64>()?);
+        }
+        return Ok(Columns::Cuts(xs));
+    }
+    Err(InvalidArgumentError::new_err(
+        "columns spec must be a positive integer or a sequence of x-coordinates",
+    ))
+}
+
 #[pyclass(name = "Flow")]
 struct PyFlow {
     flow: Flow,
@@ -977,6 +1046,42 @@ impl PyFlow {
         Ok(PyFlow {
             flow: self.flow.crop(b),
         })
+    }
+
+    #[pyo3(signature = (spec, *, gutter=0.0))]
+    fn columns(&self, spec: &Bound<'_, PyAny>, gutter: f64) -> PyResult<PyFlow> {
+        let cols = parse_py_columns(spec)?;
+        let flow = self.flow.columns(cols, gutter).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    #[pyo3(signature = (start, end=None, *, include_start=true, include_end=false, overlap="center"))]
+    fn sections(
+        &self,
+        py: Python<'_>,
+        start: &Bound<'_, PyAny>,
+        end: Option<&Bound<'_, PyAny>>,
+        include_start: bool,
+        include_end: bool,
+        overlap: &str,
+    ) -> PyResult<Vec<PyFlow>> {
+        let start_sel = resolve_selector(start)?;
+        let end_sel = match end {
+            Some(e) if !e.is_none() => Some(resolve_selector(e)?),
+            _ => None,
+        };
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let opts = SectionOptions {
+            end: end_sel.map(|s| (*s).clone()),
+            include_start,
+            include_end,
+            overlap: ov,
+        };
+        let flow = self.flow.clone();
+        let secs = py
+            .detach(move || flow.sections(&start_sel, &opts))
+            .map_err(map_err)?;
+        Ok(secs.into_iter().map(|flow| PyFlow { flow }).collect())
     }
 
     fn parts(&self, py: Python<'_>) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {

@@ -12,6 +12,7 @@ import boxselect
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FLOW_CASES_PATH = ROOT_DIR / "compliance" / "flow" / "flow_cases.json"
 MULTIPAGE_PDF = ROOT_DIR / "tests" / "fixtures" / "multipage.pdf"
+NEWSLETTER_PDF = ROOT_DIR / "tests" / "fixtures" / "newsletter_2col.pdf"
 
 
 def _load_flow_cases():
@@ -28,6 +29,10 @@ def test_flow_json_compliance(case: dict):
     flow = boxselect.Flow(pages)
     if "margins" in case and case["margins"]:
         flow = flow.margins(**case["margins"])
+    if "columns" in case and case["columns"]:
+        col = case["columns"]
+        spec = col["count"] if "count" in col else col["cuts"]
+        flow = flow.columns(spec, gutter=col.get("gutter", 0.0))
 
     if "anchor_query" in case and case["anchor_query"]:
         anchor = flow.find(case["anchor_query"])
@@ -41,12 +46,23 @@ def test_flow_json_compliance(case: dict):
         else:
             raise AssertionError(f"unexpected direction {direction!r}")
 
-    hits = flow.find_all(case["query"])
-    got = [
-        {"segment": h.segment_index, "index": h.index, "text": h.text}
-        for h in hits
-    ]
-    assert got == case["expected"]
+    if "sections" in case and case["sections"]:
+        sec_cfg = case["sections"]
+        secs = flow.sections(
+            sec_cfg["start"],
+            end=sec_cfg.get("end"),
+            include_start=sec_cfg.get("include_start", True),
+            include_end=sec_cfg.get("include_end", False),
+        )
+        got_secs = [[h.text for h in s.find_all(case["query"])] for s in secs]
+        assert got_secs == case["expected_sections"]
+    else:
+        hits = flow.find_all(case["query"])
+        got = [
+            {"segment": h.segment_index, "index": h.index, "text": h.text}
+            for h in hits
+        ]
+        assert got == case["expected"]
 
 
 def test_python_flow_concat_crop_and_operators():
@@ -353,3 +369,110 @@ def test_multipage_pdf_inkcue_integration():
         styled = inkcue.styles(stacked, dpi=72)
         assert len(styled.boxes) == len(stacked.words)
         assert any(b.text == "V-022" for b in styled.boxes)
+
+
+def test_newsletter_2col_columns_sections_and_validation():
+    with boxselect.open(NEWSLETTER_PDF) as pdf:
+        # Lazy columns() on Document loads 0 pages
+        assert pdf._doc._pages_loaded == 0
+        lazy_cols = pdf.columns(2)
+        assert len(lazy_cols) == 4
+        assert pdf._doc._pages_loaded == 0
+
+        # Validation rejects 0, bool, negative gutter, unsorted cuts
+        with pytest.raises(boxselect.InvalidArgumentError):
+            pdf.columns(0)
+        with pytest.raises(boxselect.InvalidArgumentError):
+            pdf.columns(True)  # type: ignore[arg-type]
+        with pytest.raises(boxselect.InvalidArgumentError):
+            pdf.columns(2, gutter=-5)
+        with pytest.raises(boxselect.InvalidArgumentError):
+            pdf.columns([300, 100])
+        with pytest.raises(boxselect.InvalidArgumentError):
+            pdf.columns([0, 10, 612], gutter=30)
+
+        # Composed form 1: title.below().columns(2) + pdf[1:].columns(2)
+        p0_body = pdf[0].find('text:contains("Spring Newsletter")').below(
+            until='text:contains("Page 1 of 2")',
+            include_endpoint=False,
+        )
+        p1_body = pdf[1:].margins(top=45, bottom=45)
+        composed = p0_body.columns(2) + p1_body.columns(2)
+        assert len(composed) == 4
+
+        # Composed form 2 (1-liner): margins -> find banner -> below -> columns(2)
+        body = (
+            pdf.margins(top=45, bottom=45)
+            .find('text:contains("Spring Newsletter")')
+            .below()
+            .columns(2)
+        )
+        assert [m.text for m in composed.find_all("text")] == [
+            m.text for m in body.find_all("text")
+        ]
+
+        # Include full-width title at the front of the flow
+        with_title_hit = pdf.margins(top=45, bottom=45).find('text:contains("Spring Newsletter")')
+        with_title = with_title_hit.above(include_source=True) + with_title_hit.below().columns(2)
+        all_with_title = [m.text for m in with_title.find_all("text")]
+        assert all_with_title[0] == "Spring Newsletter"
+        assert all_with_title[1] == "Article 1: Parks"
+
+        # sections() splits articles across column and page boundaries
+        articles = body.sections('text:starts-with("Article")')
+        assert len(articles) == 3
+        assert [m.text for m in articles[0].find_all("text")] == [
+            "Article 1: Parks",
+            "Art1-L1",
+            "Art1-L2",
+            "Art1-L3",
+            "Art1-L4",
+            "Art1-L5",
+            "Art1-R1",
+            "Art1-R2",
+        ]
+        assert [m.text for m in articles[1].find_all("text")] == [
+            "Article 2: Transit",
+            "Art2-R1",
+            "Art2-R2",
+            "Art2-P2L1",
+            "Art2-P2L2",
+        ]
+        assert [m.text for m in articles[2].find_all("text")] == [
+            "Article 3: Budget",
+            "Art3-L1",
+            "Art3-L2",
+            "Art3-R1",
+            "Art3-R2",
+            "END OF ISSUE",
+        ]
+
+        # Explicit end selector + include_start=False
+        bounded = body.sections(
+            'text:starts-with("Article")',
+            end='text:contains("END OF ISSUE")',
+            include_start=False,
+            include_end=False,
+        )
+        assert [m.text for m in bounded[2].find_all("text")] == [
+            "Art3-L1",
+            "Art3-L2",
+            "Art3-R1",
+            "Art3-R2",
+        ]
+
+        # Stacked Article 2 aligns right col of page 0 above left col of page 1, and locate() maps back
+        st = articles[1].stack()
+        assert st.width < 320.0
+        p2_hit = st.find('text:contains("Art2-P2L1")')
+        assert p2_hit is not None
+        locs = st.locate(p2_hit.bbox)
+        assert len(locs) == 1
+        assert locs[0].page.page_index == 1
+        assert locs[0].bbox[0] < 100.0
+
+        # Explicit column cuts with gutter on Page
+        p0_cuts = pdf[0].columns([0, 306, 612], gutter=20)
+        assert len(p0_cuts) == 2
+        assert p0_cuts.parts[0].bbox[2] == pytest.approx(296.0)
+        assert p0_cuts.parts[1].bbox[0] == pytest.approx(316.0)

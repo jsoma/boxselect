@@ -9,6 +9,7 @@ const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), ".
 const distDir = process.env.BOXSELECT_NPM_DIR || path.join(rootDir, "dist", "npm");
 const flowCasesPath = path.join(rootDir, "compliance", "flow", "flow_cases.json");
 const multipagePdfPath = path.join(rootDir, "tests", "fixtures", "multipage.pdf");
+const newsletterPdfPath = path.join(rootDir, "tests", "fixtures", "newsletter_2col.pdf");
 
 const boxselect = await import(pathToFileURL(path.join(distDir, "boxselect.js")).href);
 boxselect.initSync({ module: fs.readFileSync(path.join(distDir, "boxselect_bg.wasm")) });
@@ -32,6 +33,12 @@ for (const tc of suite.cases) {
     flow.free();
     flow = next;
   }
+  if (tc.columns) {
+    const spec = tc.columns.count !== undefined ? tc.columns.count : tc.columns.cuts;
+    const next = flow.columns(spec, tc.columns.gutter || 0);
+    flow.free();
+    flow = next;
+  }
   if (tc.anchor_query) {
     const anchor = flow.find(tc.anchor_query);
     assert.ok(anchor, `${tc.name}: anchor not found`);
@@ -49,11 +56,27 @@ for (const tc of suite.cases) {
     flow = next;
   }
 
-  const hits = flow.findAll(tc.query);
-  const got = hits.map((h) => ({ segment: h.segmentIndex, index: h.index, text: h.text }));
-  assert.deepEqual(got, tc.expected, `case ${tc.name}`);
+  if (tc.sections) {
+    const secOpts = {};
+    if (tc.sections.end !== undefined) secOpts.end = tc.sections.end;
+    if (tc.sections.include_start !== undefined) secOpts.includeStart = tc.sections.include_start;
+    if (tc.sections.include_end !== undefined) secOpts.includeEnd = tc.sections.include_end;
+    const secs = flow.sections(tc.sections.start, secOpts);
+    const gotSecs = secs.map((s) => {
+      const hs = s.findAll(tc.query);
+      const texts = hs.map((h) => h.text);
+      for (const h of hs) h.free();
+      s.free();
+      return texts;
+    });
+    assert.deepEqual(gotSecs, tc.expected_sections, `case ${tc.name}`);
+  } else {
+    const hits = flow.findAll(tc.query);
+    const got = hits.map((h) => ({ segment: h.segmentIndex, index: h.index, text: h.text }));
+    assert.deepEqual(got, tc.expected, `case ${tc.name}`);
+    for (const h of hits) h.free();
+  }
 
-  for (const h of hits) h.free();
   flow.free();
   for (const p of pages) p.free();
 }
@@ -196,4 +219,54 @@ stacked.free();
 tableFlow.free();
 doc.free();
 
-console.log(`JS/WASM Flow suite OK (${suite.cases.length} compliance cases + multipage PDF)`);
+// 3. Wave 2: columns() and sections() on 2-page 2-column newsletter PDF
+const newsDoc = boxselect.open(fs.readFileSync(newsletterPdfPath));
+assert.throws(
+  () => newsDoc.columns(0),
+  (e) => e instanceof Error && e.code === "invalid_argument"
+);
+assert.throws(
+  () => newsDoc.columns([300, 100]),
+  (e) => e instanceof Error && e.code === "invalid_argument"
+);
+assert.throws(
+  () => newsDoc.sections("text", { bogus: true }),
+  (e) => e instanceof Error && e.code === "invalid_argument"
+);
+
+const newsMargins = newsDoc.margins({ top: 45, bottom: 45 });
+const banner = newsMargins.find('text:contains("Spring Newsletter")');
+assert.ok(banner);
+const belowBanner = banner.below();
+const newsCols = belowBanner.columns(2);
+assert.equal(newsCols.length, 4);
+
+const articles = newsCols.sections('text:starts-with("Article")');
+assert.equal(articles.length, 3);
+const art2Hits = articles[1].findAll("text");
+assert.deepEqual(
+  art2Hits.map((h) => h.text),
+  ["Article 2: Transit", "Art2-R1", "Art2-R2", "Art2-P2L1", "Art2-P2L2"]
+);
+for (const h of art2Hits) h.free();
+
+const art2Stack = articles[1].stack();
+assert.ok(art2Stack.width < 320);
+const art2P2 = art2Stack.find('text:contains("Art2-P2L1")');
+assert.ok(art2P2);
+const art2Loc = art2Stack.locate(art2P2.bbox);
+assert.equal(art2Loc.length, 1);
+assert.equal(art2Loc[0].page.pageIndex, 1);
+assert.ok(art2Loc[0].bbox[0] < 100);
+for (const r of art2Loc) r.free();
+art2P2.free();
+art2Stack.free();
+
+for (const a of articles) a.free();
+newsCols.free();
+belowBanner.free();
+banner.free();
+newsMargins.free();
+newsDoc.free();
+
+console.log(`JS/WASM Flow suite OK (${suite.cases.length} compliance cases + multipage & 2-col PDFs)`);

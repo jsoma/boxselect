@@ -31,7 +31,7 @@ pub use error::Error;
 pub use eval::{
     select_indices, select_indices_in_scope, DEFAULT_REF_TEXT_HEIGHT, NUMERIC_APPROX_RATIO,
 };
-pub use flow::{Flow, FlowMatch, FlowPart, StackedPage};
+pub use flow::{Columns, Flow, FlowMatch, FlowPart, SectionOptions, StackedPage};
 pub use fuzzy::{indel_ratio, jaro_winkler_similarity, ocr_score, DEFAULT_OCR_THRESHOLD};
 pub use geometry::{color_from_numeric_seq, BBox, Dir, Element, Kind, Overlap, Value};
 pub use parser::{

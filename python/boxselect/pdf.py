@@ -338,6 +338,37 @@ class Document:
         bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
         return Flow._from_core(self._require_open().crop(bbox_arg))
 
+    def columns(self, spec: Any, *, gutter: float = 0.0) -> Any:
+        """Return a lazy :class:`boxselect.Flow` splitting every page into columns."""
+        from boxselect import Flow
+
+        spec_arg = spec if isinstance(spec, (int, bool)) else list(spec)
+        return Flow._from_core(self._require_open().columns(spec_arg, gutter=float(gutter)))
+
+    def sections(
+        self,
+        start: Any,
+        end: Any = None,
+        *,
+        include_start: bool = True,
+        include_end: bool = False,
+        overlap: str = "center",
+    ) -> Any:
+        """Partition this document into logical sections starting at every match of *start*."""
+        from boxselect import Flow, _unwrap_query
+
+        end_arg = _unwrap_query(end) if end is not None else None
+        return [
+            Flow._from_core(s)
+            for s in self._require_open().sections(
+                _unwrap_query(start),
+                end=end_arg,
+                include_start=include_start,
+                include_end=include_end,
+                overlap=overlap,
+            )
+        ]
+
     def find(self, query: Any, *, overlap: str = "center") -> Any:
         """Find the first matching element across all pages, loading pages lazily until found."""
         from boxselect import FlowMatch, _unwrap_query

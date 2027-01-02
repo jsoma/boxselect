@@ -370,6 +370,33 @@ class Region:
         """Render this region's bounding box as PNG bytes at *dpi* pixels per inch."""
         return self._page.render_png(dpi, area=self.bbox)
 
+    def columns(
+        self,
+        spec: Union[int, Sequence[float]],
+        *,
+        gutter: float = 0.0,
+    ) -> Flow:
+        """Split this region into columns in left-to-right reading order."""
+        return Flow([self]).columns(spec, gutter=gutter)
+
+    def sections(
+        self,
+        start: QueryLike,
+        end: Optional[QueryLike] = None,
+        *,
+        include_start: bool = True,
+        include_end: bool = False,
+        overlap: str = "center",
+    ) -> List[Flow]:
+        """Partition this region into logical sections starting at every match of *start*."""
+        return Flow([self]).sections(
+            start,
+            end=end,
+            include_start=include_start,
+            include_end=include_end,
+            overlap=overlap,
+        )
+
     def __add__(self, other: Any) -> Flow:
         if not isinstance(other, (Flow, Page, Region, Document)):
             return NotImplemented
@@ -563,6 +590,33 @@ class Page:
             offset=offset,
         )
         return Region(res, self) if res is not None else None
+
+    def columns(
+        self,
+        spec: Union[int, Sequence[float]],
+        *,
+        gutter: float = 0.0,
+    ) -> Flow:
+        """Split this page into columns in left-to-right reading order."""
+        return Flow([self]).columns(spec, gutter=gutter)
+
+    def sections(
+        self,
+        start: QueryLike,
+        end: Optional[QueryLike] = None,
+        *,
+        include_start: bool = True,
+        include_end: bool = False,
+        overlap: str = "center",
+    ) -> List[Flow]:
+        """Partition this page into logical sections starting at every match of *start*."""
+        return Flow([self]).sections(
+            start,
+            end=end,
+            include_start=include_start,
+            include_end=include_end,
+            overlap=overlap,
+        )
 
     def __add__(self, other: Any) -> Flow:
         if not isinstance(other, (Flow, Page, Region, Document)):
@@ -1028,6 +1082,38 @@ class Flow:
         """Return a new :class:`Flow` cropping every segment to *bbox*."""
         bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
         return Flow._from_core(self._inner.crop(bbox_arg))
+
+    def columns(
+        self,
+        spec: Union[int, Sequence[float]],
+        *,
+        gutter: float = 0.0,
+    ) -> Flow:
+        """Split every segment lazily into columns in left-to-right reading order."""
+        spec_arg = spec if isinstance(spec, (int, bool)) else list(spec)
+        return Flow._from_core(self._inner.columns(spec_arg, gutter=float(gutter)))
+
+    def sections(
+        self,
+        start: QueryLike,
+        end: Optional[QueryLike] = None,
+        *,
+        include_start: bool = True,
+        include_end: bool = False,
+        overlap: str = "center",
+    ) -> List[Flow]:
+        """Partition this flow into logical sections starting at every match of *start*."""
+        end_arg = _unwrap_query(end) if end is not None else None
+        return [
+            Flow._from_core(s)
+            for s in self._inner.sections(
+                _unwrap_query(start),
+                end=end_arg,
+                include_start=include_start,
+                include_end=include_end,
+                overlap=overlap,
+            )
+        ]
 
     @property
     def parts(self) -> List[Region]:

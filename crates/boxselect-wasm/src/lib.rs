@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use boxselect::{
     format_hex, infer_style_from_font as core_infer_style, ocr_score as core_ocr_score,
-    word_direction, BBox, CrossSize, Dir, Direction, Element, Error, Flow as CoreFlow,
-    FlowMatch as CoreFlowMatch, FlowPart as CoreFlowPart, OpenOptions, Overlap, Page as CorePage,
-    PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions, Selector,
-    StackedPage as CoreStackedPage,
+    word_direction, BBox, Columns as CoreColumns, CrossSize, Dir, Direction, Element, Error,
+    Flow as CoreFlow, FlowMatch as CoreFlowMatch, FlowPart as CoreFlowPart, OpenOptions, Overlap,
+    Page as CorePage, PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions,
+    SectionOptions, Selector, StackedPage as CoreStackedPage,
 };
 use pageful::{Color as PfColor, ImageBuf};
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,15 @@ export interface MarginsOptionsInput {
   bottom?: number;
   left?: number;
   right?: number;
+}
+
+export type ColumnsSpec = number | number[] | Float64Array;
+
+export interface SectionOptionsInput {
+  end?: string;
+  includeStart?: boolean;
+  includeEnd?: boolean;
+  overlap?: OverlapMode;
 }
 
 export interface FontStyleResult {
@@ -185,6 +194,12 @@ extern "C" {
 
     #[wasm_bindgen(typescript_type = "MarginsOptionsInput")]
     pub type JsMarginsOptionsInput;
+
+    #[wasm_bindgen(typescript_type = "ColumnsSpec")]
+    pub type JsColumnsSpec;
+
+    #[wasm_bindgen(typescript_type = "SectionOptionsInput")]
+    pub type JsSectionOptionsInput;
 
     #[wasm_bindgen(typescript_type = "OpenOptionsInput")]
     pub type JsOpenOptionsInput;
@@ -689,6 +704,18 @@ impl Region {
     pub fn to_flow(&self) -> Flow {
         Flow::from_region(self)
     }
+
+    pub fn columns(&self, spec: JsColumnsSpec, gutter: Option<f64>) -> Result<Flow, JsValue> {
+        self.to_flow().columns(spec, gutter)
+    }
+
+    pub fn sections(
+        &self,
+        start: &str,
+        options: Option<JsSectionOptionsInput>,
+    ) -> Result<Vec<Flow>, JsValue> {
+        self.to_flow().sections(start, options)
+    }
 }
 
 /// Stateful browser handle holding parsed elements inside WASM memory so live
@@ -853,6 +880,18 @@ impl Page {
     #[wasm_bindgen(js_name = toFlow)]
     pub fn to_flow(&self) -> Flow {
         Flow::from_page(self)
+    }
+
+    pub fn columns(&self, spec: JsColumnsSpec, gutter: Option<f64>) -> Result<Flow, JsValue> {
+        self.to_flow().columns(spec, gutter)
+    }
+
+    pub fn sections(
+        &self,
+        start: &str,
+        options: Option<JsSectionOptionsInput>,
+    ) -> Result<Vec<Flow>, JsValue> {
+        self.to_flow().sections(start, options)
     }
 
     pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
@@ -1243,6 +1282,32 @@ impl PdfDocument {
         Ok(Flow { flow: doc.crop(b) })
     }
 
+    pub fn columns(&self, spec: JsColumnsSpec, gutter: Option<f64>) -> Result<Flow, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let cols = parse_columns_spec_js(spec)?;
+        let g = gutter.unwrap_or(0.0);
+        let flow = doc.columns(cols, g).map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn sections(
+        &self,
+        start: &str,
+        options: Option<JsSectionOptionsInput>,
+    ) -> Result<Vec<Flow>, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let start_sel = Selector::parse(start).map_err(js_core_err)?;
+        let opts = parse_section_opts_js(options)?;
+        let secs = doc.sections(&start_sel, &opts).map_err(js_core_err)?;
+        Ok(secs.into_iter().map(|flow| Flow { flow }).collect())
+    }
+
     pub fn find(
         &self,
         query: &str,
@@ -1327,6 +1392,94 @@ fn parse_overlap(overlap: Option<String>) -> Result<Overlap, JsValue> {
         Some(s) => Overlap::from_str(&s).map_err(js_core_err),
         None => Ok(Overlap::Center),
     }
+}
+
+fn parse_columns_spec_js(spec: JsColumnsSpec) -> Result<CoreColumns, JsValue> {
+    let val: JsValue = spec.into();
+    if let Some(n) = val.as_f64() {
+        if !n.is_finite() || n.fract() != 0.0 || n < 1.0 {
+            return Err(js_typed_err(
+                "invalid_argument",
+                &format!("column count must be a positive integer, got {n}"),
+            ));
+        }
+        return Ok(CoreColumns::Count(n as usize));
+    }
+    if let Some(arr) = val.dyn_ref::<js_sys::Float64Array>() {
+        let mut xs = vec![0.0f64; arr.length() as usize];
+        arr.copy_to(&mut xs);
+        return Ok(CoreColumns::Cuts(xs));
+    }
+    if let Some(arr) = val.dyn_ref::<js_sys::Array>() {
+        let mut xs = Vec::with_capacity(arr.length() as usize);
+        for item in arr.iter() {
+            let Some(v) = item.as_f64() else {
+                return Err(js_typed_err(
+                    "invalid_argument",
+                    "column boundaries must be finite numbers",
+                ));
+            };
+            xs.push(v);
+        }
+        return Ok(CoreColumns::Cuts(xs));
+    }
+    Err(js_typed_err(
+        "invalid_argument",
+        "columns spec must be a positive integer or an array of x-coordinates",
+    ))
+}
+
+const ALLOWED_SECTION_OPTION_KEYS: &[&str] = &["end", "includeStart", "includeEnd", "overlap"];
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JsSectionOptions {
+    end: Option<String>,
+    include_start: Option<bool>,
+    include_end: Option<bool>,
+    overlap: Option<String>,
+}
+
+fn parse_section_opts_js(
+    options: Option<JsSectionOptionsInput>,
+) -> Result<SectionOptions, JsValue> {
+    let Some(opts_wrapped) = options else {
+        return Ok(SectionOptions::default());
+    };
+    let options: JsValue = opts_wrapped.into();
+    if options.is_undefined() || options.is_null() {
+        return Ok(SectionOptions::default());
+    }
+    if !options.is_object() || js_sys::Array::is_array(&options) {
+        return Err(js_typed_err(
+            "invalid_argument",
+            "sections() options must be a plain object",
+        ));
+    }
+    let keys = js_sys::Object::keys(&js_sys::Object::from(options.clone()));
+    for k in keys.iter() {
+        let Some(name) = k.as_string() else {
+            continue;
+        };
+        if !ALLOWED_SECTION_OPTION_KEYS.contains(&name.as_str()) {
+            return Err(js_typed_err(
+                "invalid_argument",
+                &format!("unknown sections() option {name:?}"),
+            ));
+        }
+    }
+    let raw: JsSectionOptions = serde_wasm_bindgen::from_value(options).map_err(js_serde_err)?;
+    let end = match raw.end {
+        Some(e) => Some(Selector::parse(&e).map_err(js_core_err)?),
+        None => None,
+    };
+    let overlap = parse_overlap(raw.overlap)?;
+    Ok(SectionOptions {
+        end,
+        include_start: raw.include_start.unwrap_or(true),
+        include_end: raw.include_end.unwrap_or(false),
+        overlap,
+    })
 }
 
 fn parse_margins_opts(
@@ -1535,6 +1688,24 @@ impl Flow {
         Ok(Flow {
             flow: self.flow.crop(b),
         })
+    }
+
+    pub fn columns(&self, spec: JsColumnsSpec, gutter: Option<f64>) -> Result<Flow, JsValue> {
+        let cols = parse_columns_spec_js(spec)?;
+        let g = gutter.unwrap_or(0.0);
+        let flow = self.flow.columns(cols, g).map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn sections(
+        &self,
+        start: &str,
+        options: Option<JsSectionOptionsInput>,
+    ) -> Result<Vec<Flow>, JsValue> {
+        let start_sel = Selector::parse(start).map_err(js_core_err)?;
+        let opts = parse_section_opts_js(options)?;
+        let secs = self.flow.sections(&start_sel, &opts).map_err(js_core_err)?;
+        Ok(secs.into_iter().map(|flow| Flow { flow }).collect())
     }
 
     #[wasm_bindgen(getter)]

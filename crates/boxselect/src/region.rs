@@ -454,6 +454,22 @@ impl Region {
             })
             .collect())
     }
+
+    /// Split this region into columns in left-to-right reading order, returning a [`Flow`](crate::Flow).
+    pub fn columns(
+        &self,
+        page: Arc<Page>,
+        spec: impl Into<crate::flow::Columns>,
+        gutter: f64,
+    ) -> Result<crate::flow::Flow, Error> {
+        let page_index = page.page_index();
+        crate::flow::Flow::from_parts(vec![crate::flow::FlowPart {
+            page,
+            region: self.clone(),
+            page_index,
+        }])
+        .columns(spec, gutter)
+    }
 }
 
 /// A matched element bound to its [`Page`] (and optional enclosing [`Region`] scope)
@@ -647,6 +663,24 @@ impl Page {
             parent_scope: None,
         };
         build_region(&self.elements, source_idx, direction, frame, opts)
+    }
+
+    /// Split this page into columns in left-to-right reading order, returning a [`Flow`](crate::Flow).
+    pub fn columns(
+        &self,
+        spec: impl Into<crate::flow::Columns>,
+        gutter: f64,
+    ) -> Result<crate::flow::Flow, Error> {
+        crate::flow::Flow::from_pages(vec![Arc::new(self.clone())]).columns(spec, gutter)
+    }
+
+    /// Partition this page into logical sections starting at every match of `start`.
+    pub fn sections(
+        &self,
+        start: &Selector,
+        opts: &crate::flow::SectionOptions,
+    ) -> Result<Vec<crate::flow::Flow>, Error> {
+        crate::flow::Flow::from_pages(vec![Arc::new(self.clone())]).sections(start, opts)
     }
 }
 

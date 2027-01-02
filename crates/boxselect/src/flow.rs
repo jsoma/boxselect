@@ -58,6 +58,59 @@ impl std::fmt::Debug for SegmentSource {
     }
 }
 
+/// Column specification for [`Flow::columns`], [`Page::columns`], and [`PdfDocument::columns`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Columns {
+    /// Split each segment into `n` equal-width columns (separated by `gutter` points).
+    Count(usize),
+    /// Split each segment at explicit strictly-increasing x-coordinates (e.g. `[0.0, 290.0, 612.0]`
+    /// produces two columns `[0..290]` and `[290..612]`).
+    Cuts(Vec<f64>),
+}
+
+impl From<usize> for Columns {
+    fn from(n: usize) -> Self {
+        Columns::Count(n)
+    }
+}
+
+impl From<Vec<f64>> for Columns {
+    fn from(xs: Vec<f64>) -> Self {
+        Columns::Cuts(xs)
+    }
+}
+
+impl From<&[f64]> for Columns {
+    fn from(xs: &[f64]) -> Self {
+        Columns::Cuts(xs.to_vec())
+    }
+}
+
+/// Options for [`Flow::sections`] and [`PdfDocument::sections`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionOptions {
+    /// Optional explicit end selector for each section (if `None`, each section runs until the
+    /// next `start` match or the end of the flow).
+    pub end: Option<Selector>,
+    /// Whether to include the `start` element inside each section (default: `true`).
+    pub include_start: bool,
+    /// Whether to include the `end` element inside each section when `end` is set (default: `false`).
+    pub include_end: bool,
+    /// Overlap policy used when finding `start`/`end` matches (default: [`Overlap::Center`]).
+    pub overlap: Overlap,
+}
+
+impl Default for SectionOptions {
+    fn default() -> Self {
+        Self {
+            end: None,
+            include_start: true,
+            include_end: false,
+            overlap: Overlap::Center,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum CropOp {
     Region(Region),
@@ -71,6 +124,17 @@ enum CropOp {
     CropX {
         rel_x0: f64,
         rel_x1: f64,
+    },
+    EqualColumn {
+        index: usize,
+        count: usize,
+        gutter: f64,
+    },
+    ExplicitColumn {
+        x0: f64,
+        x1: f64,
+        x0_inc: bool,
+        x1_inc: bool,
     },
 }
 
@@ -158,15 +222,109 @@ fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
         CropOp::CropX { rel_x0, rel_x1 } => {
             let nx0 = (region.bbox.x0 + rel_x0).min(region.bbox.x1);
             let nx1 = (region.bbox.x0 + rel_x1).min(region.bbox.x1).max(nx0);
+            let zero_cross = nx0 == nx1;
+            let mut x0_inc = true;
+            let mut x1_inc = zero_cross;
+            if nx0 <= region.bbox.x0 {
+                x0_inc &= region.edges.x0_inc;
+            }
+            if nx1 >= region.bbox.x1 {
+                x1_inc &= region.edges.x1_inc;
+            }
             let edges = EdgeInclusivity {
-                x0_inc: true,
-                x1_inc: true,
+                x0_inc,
+                x1_inc,
                 y0_inc: region.edges.y0_inc,
                 y1_inc: region.edges.y1_inc,
             };
             Ok(Region::from_bbox_with_edges(
                 BBox::new(nx0, region.bbox.top, nx1, region.bbox.bottom)?,
                 edges,
+            ))
+        }
+        CropOp::EqualColumn {
+            index,
+            count,
+            gutter,
+        } => {
+            let x0 = region.bbox.x0;
+            let x1 = region.bbox.x1;
+            let w = x1 - x0;
+            if *count == 1 {
+                return Ok(region.clone());
+            }
+            if w == 0.0 {
+                return Ok(Region::empty_at(x0, region.bbox.top));
+            }
+            let total_gutter = *gutter * (*count - 1) as f64;
+            let col_w = (w - total_gutter) / *count as f64;
+            if col_w <= 0.0 {
+                return Err(Error::InvalidArgument(format!(
+                    "gutter {gutter} is too large for {count} columns across width {w}"
+                )));
+            }
+            let cx0 = x0 + (*index as f64) * (col_w + *gutter);
+            let cx1 = if *index + 1 == *count {
+                x1
+            } else {
+                cx0 + col_w
+            };
+            let eff_x0_inc = if *index == 0 {
+                region.edges.x0_inc
+            } else {
+                true
+            };
+            let eff_x1_inc = if *index + 1 == *count {
+                region.edges.x1_inc
+            } else {
+                *gutter > 0.0
+            };
+            Ok(Region::from_bbox_with_edges(
+                BBox::new(cx0, region.bbox.top, cx1, region.bbox.bottom)?,
+                EdgeInclusivity {
+                    x0_inc: eff_x0_inc,
+                    x1_inc: eff_x1_inc,
+                    y0_inc: region.edges.y0_inc,
+                    y1_inc: region.edges.y1_inc,
+                },
+            ))
+        }
+        CropOp::ExplicitColumn {
+            x0,
+            x1,
+            x0_inc,
+            x1_inc,
+        } => {
+            let nx0 = region.bbox.x0.max(*x0);
+            let nx1 = region.bbox.x1.min(*x1);
+            if nx1 < nx0 {
+                return Ok(Region::empty_at(
+                    nx0.min(region.bbox.x1),
+                    region.bbox.top,
+                ));
+            }
+            let eff_x0_inc = if *x0 > region.bbox.x0 {
+                *x0_inc
+            } else if *x0 < region.bbox.x0 {
+                region.edges.x0_inc
+            } else {
+                region.edges.x0_inc && *x0_inc
+            };
+            let eff_x1_inc = if *x1 < region.bbox.x1 {
+                *x1_inc
+            } else if *x1 > region.bbox.x1 {
+                region.edges.x1_inc
+            } else {
+                region.edges.x1_inc && *x1_inc
+            };
+            Ok(Region::from_bbox_with_edges(
+                BBox::new(nx0, region.bbox.top, nx1, region.bbox.bottom)?,
+                EdgeInclusivity {
+                    x0_inc: eff_x0_inc,
+                    x1_inc: eff_x1_inc,
+                    y0_inc: region.edges.y0_inc,
+                    y1_inc: region.edges.y1_inc,
+                },
             ))
         }
     }
@@ -326,6 +484,296 @@ impl Flow {
         Flow {
             segments: Arc::new(segments),
         }
+    }
+
+    /// Split every segment lazily into columns in left-to-right reading order.
+    ///
+    /// Accepts either an equal column count (`Columns::Count(n)`, `n >= 1`) or explicit
+    /// strictly-increasing x-coordinate cuts (`Columns::Cuts(xs)`, `xs.len() >= 2`), with an
+    /// optional non-negative `gutter` width in points removed between adjacent columns.
+    pub fn columns(&self, spec: impl Into<Columns>, gutter: f64) -> Result<Flow, Error> {
+        if !gutter.is_finite() || gutter < 0.0 {
+            return Err(Error::InvalidArgument(format!(
+                "gutter must be a finite non-negative number, got {gutter}"
+            )));
+        }
+        let col_ops: Vec<CropOp> = match spec.into() {
+            Columns::Count(n) => {
+                if n == 0 {
+                    return Err(Error::InvalidArgument(
+                        "column count must be at least 1".to_string(),
+                    ));
+                }
+                (0..n)
+                    .map(|index| CropOp::EqualColumn {
+                        index,
+                        count: n,
+                        gutter,
+                    })
+                    .collect()
+            }
+            Columns::Cuts(xs) => {
+                if xs.len() < 2 {
+                    return Err(Error::InvalidArgument(format!(
+                        "column boundaries must have at least 2 x-coordinates, got {}",
+                        xs.len()
+                    )));
+                }
+                for (i, &x) in xs.iter().enumerate() {
+                    if !x.is_finite() {
+                        return Err(Error::InvalidArgument(format!(
+                            "column boundary at index {i} must be finite, got {x}"
+                        )));
+                    }
+                    if i > 0 && x <= xs[i - 1] {
+                        return Err(Error::InvalidArgument(format!(
+                            "column boundaries must be strictly increasing, got {} then {}",
+                            xs[i - 1],
+                            x
+                        )));
+                    }
+                }
+                let n = xs.len() - 1;
+                let half = 0.5 * gutter;
+                let mut ops = Vec::with_capacity(n);
+                for k in 0..n {
+                    let left = if k == 0 { xs[0] } else { xs[k] + half };
+                    let right = if k + 1 == n { xs[n] } else { xs[k + 1] - half };
+                    if right <= left {
+                        return Err(Error::InvalidArgument(format!(
+                            "gutter {gutter} leaves non-positive width for column {k} ({}..{})",
+                            xs[k],
+                            xs[k + 1]
+                        )));
+                    }
+                    ops.push(CropOp::ExplicitColumn {
+                        x0: left,
+                        x1: right,
+                        x0_inc: true,
+                        x1_inc: if k + 1 == n { true } else { gutter > 0.0 },
+                    });
+                }
+                ops
+            }
+        };
+
+        let mut segments = Vec::with_capacity(self.segments.len() * col_ops.len());
+        for seg in self.segments.iter() {
+            for op in &col_ops {
+                let mut next = seg.clone();
+                next.crops.push(op.clone());
+                segments.push(next);
+            }
+        }
+        Ok(Flow {
+            segments: Arc::new(segments),
+        })
+    }
+
+    /// Partition this flow into logical sections starting at every match of `start`.
+    ///
+    /// - When `opts.end` is `None`, each section runs from `start[i]` to right before
+    ///   `start[i + 1]` (or the end of the flow for the last section).
+    /// - When `opts.end` is `Some(end_sel)`, each section stops at the earliest `end_sel` match
+    ///   strictly after `start[i]` (capped before `start[i + 1]` if no `end_sel` intervenes).
+    /// - Intermediate lazy PDF segments inside a section remain lazy without extra page loads.
+    pub fn sections(&self, start: &Selector, opts: &SectionOptions) -> Result<Vec<Flow>, Error> {
+        let mut starts = self.find_all_with_overlap(start, opts.overlap)?;
+        if starts.is_empty() {
+            return Ok(Vec::new());
+        }
+        starts.sort_by(|a, b| {
+            a.segment_index
+                .cmp(&b.segment_index)
+                .then_with(|| a.bbox().top.total_cmp(&b.bbox().top))
+                .then_with(|| a.bbox().x0.total_cmp(&b.bbox().x0))
+                .then_with(|| a.index.cmp(&b.index))
+        });
+
+        let mut ends: Vec<FlowMatch> = match &opts.end {
+            Some(end_sel) => {
+                let mut v = self.find_all_with_overlap(end_sel, opts.overlap)?;
+                v.sort_by(|a, b| {
+                    a.segment_index
+                        .cmp(&b.segment_index)
+                        .then_with(|| a.bbox().top.total_cmp(&b.bbox().top))
+                        .then_with(|| a.bbox().x0.total_cmp(&b.bbox().x0))
+                        .then_with(|| a.index.cmp(&b.index))
+                });
+                v
+            }
+            None => Vec::new(),
+        };
+        let _ = &mut ends;
+
+        let mut out = Vec::with_capacity(starts.len());
+        for i in 0..starts.len() {
+            let s_hit = &starts[i];
+            let next_start = starts.get(i + 1);
+            let s_box = s_hit.bbox();
+
+            // Find earliest explicit `end` strictly after `s_hit` (and before `next_start` if any).
+            let chosen_end: Option<(&FlowMatch, bool)> = if opts.end.is_some() {
+                let matching_end = ends.iter().find(|e| {
+                    if e.segment_index < s_hit.segment_index {
+                        return false;
+                    }
+                    if e.segment_index == s_hit.segment_index {
+                        if e.index == s_hit.index {
+                            return false;
+                        }
+                        let eb = e.bbox();
+                        let e_center_y = 0.5 * (eb.top + eb.bottom);
+                        let after_start = eb.top >= s_box.bottom
+                            || (e_center_y > s_box.bottom && eb.top >= s_box.top);
+                        if !after_start {
+                            return false;
+                        }
+                    }
+                    if let Some(ns) = next_start {
+                        let cmp_next = e
+                            .segment_index
+                            .cmp(&ns.segment_index)
+                            .then_with(|| e.bbox().top.total_cmp(&ns.bbox().top))
+                            .then_with(|| e.bbox().x0.total_cmp(&ns.bbox().x0))
+                            .then_with(|| e.index.cmp(&ns.index));
+                        if cmp_next != std::cmp::Ordering::Less {
+                            return false;
+                        }
+                    }
+                    true
+                });
+                match matching_end {
+                    Some(e) => Some((e, opts.include_end)),
+                    None => next_start.map(|ns| (ns, false)),
+                }
+            } else {
+                next_start.map(|ns| (ns, false))
+            };
+
+            out.push(self.slice_section(s_hit, opts.include_start, chosen_end)?);
+        }
+        Ok(out)
+    }
+
+    fn slice_section(
+        &self,
+        start_hit: &FlowMatch,
+        include_start: bool,
+        end_spec: Option<(&FlowMatch, bool)>,
+    ) -> Result<Flow, Error> {
+        let s_seg_idx = start_hit.segment_index;
+        let s_reg = self.segments[s_seg_idx].resolve_region(&start_hit.page)?;
+        let sb = s_reg.bbox;
+        let s_box = start_hit.bbox();
+        let raw_y0 = if include_start {
+            s_box.top
+        } else {
+            s_box.bottom
+        };
+        let y0 = raw_y0.clamp(sb.top, sb.bottom);
+        let y0_inc = if y0 == sb.top {
+            s_reg.edges.y0_inc && include_start
+        } else {
+            include_start
+        };
+
+        // Single-segment case: end lies in the same segment as start
+        if let Some((e_hit, include_end)) = end_spec {
+            if e_hit.segment_index == s_seg_idx {
+                let eb = e_hit.bbox();
+                let raw_y1 = if include_end { eb.bottom } else { eb.top };
+                let y1 = raw_y1.clamp(sb.top, sb.bottom);
+                let y1_inc = if y1 == sb.bottom {
+                    s_reg.edges.y1_inc && include_end
+                } else {
+                    include_end
+                };
+                let region = if y1 < y0 || (y1 == y0 && !(y0_inc && y1_inc)) {
+                    Region::empty_at(sb.x0, y0)
+                } else {
+                    Region::from_bbox_with_edges(
+                        BBox::new(sb.x0, y0, sb.x1, y1)?,
+                        EdgeInclusivity {
+                            x0_inc: s_reg.edges.x0_inc,
+                            x1_inc: s_reg.edges.x1_inc,
+                            y0_inc,
+                            y1_inc,
+                        },
+                    )
+                };
+                return Ok(Flow {
+                    segments: Arc::new(vec![FlowSegment {
+                        source: SegmentSource::Loaded(Arc::clone(&start_hit.page)),
+                        page_index: start_hit.page_index,
+                        crops: vec![CropOp::Region(region)],
+                    }]),
+                });
+            }
+        }
+
+        let mut out_segments: Vec<FlowSegment> = Vec::new();
+        let start_empty = y0 > sb.bottom || (y0 == sb.bottom && !(y0_inc && s_reg.edges.y1_inc));
+        if !start_empty {
+            let first_reg = Region::from_bbox_with_edges(
+                BBox::new(sb.x0, y0, sb.x1, sb.bottom)?,
+                EdgeInclusivity {
+                    x0_inc: s_reg.edges.x0_inc,
+                    x1_inc: s_reg.edges.x1_inc,
+                    y0_inc,
+                    y1_inc: s_reg.edges.y1_inc,
+                },
+            );
+            out_segments.push(FlowSegment {
+                source: SegmentSource::Loaded(Arc::clone(&start_hit.page)),
+                page_index: start_hit.page_index,
+                crops: vec![CropOp::Region(first_reg)],
+            });
+        }
+
+        let last_full_end = match end_spec {
+            Some((e_hit, _)) => e_hit.segment_index,
+            None => self.segments.len(),
+        };
+        for j in (s_seg_idx + 1)..last_full_end {
+            out_segments.push(self.segments[j].clone());
+        }
+
+        if let Some((e_hit, include_end)) = end_spec {
+            let e_seg_idx = e_hit.segment_index;
+            let e_reg = self.segments[e_seg_idx].resolve_region(&e_hit.page)?;
+            let eb_seg = e_reg.bbox;
+            let eb = e_hit.bbox();
+            let raw_y1 = if include_end { eb.bottom } else { eb.top };
+            let y1 = raw_y1.clamp(eb_seg.top, eb_seg.bottom);
+            let y1_inc = if y1 == eb_seg.bottom {
+                e_reg.edges.y1_inc && include_end
+            } else {
+                include_end
+            };
+            let end_empty =
+                y1 < eb_seg.top || (y1 == eb_seg.top && !(e_reg.edges.y0_inc && y1_inc));
+            if !end_empty {
+                let last_reg = Region::from_bbox_with_edges(
+                    BBox::new(eb_seg.x0, eb_seg.top, eb_seg.x1, y1)?,
+                    EdgeInclusivity {
+                        x0_inc: e_reg.edges.x0_inc,
+                        x1_inc: e_reg.edges.x1_inc,
+                        y0_inc: e_reg.edges.y0_inc,
+                        y1_inc,
+                    },
+                );
+                out_segments.push(FlowSegment {
+                    source: SegmentSource::Loaded(Arc::clone(&e_hit.page)),
+                    page_index: e_hit.page_index,
+                    crops: vec![CropOp::Region(last_reg)],
+                });
+            }
+        }
+
+        Ok(Flow {
+            segments: Arc::new(out_segments),
+        })
     }
 
     /// Materialize every segment into a [`FlowPart`].
@@ -1414,8 +1862,8 @@ impl FlowMatch {
                         let el = &seg_j.page.elements[idx];
                         let eb = el.bbox;
                         let primary_ok = match dir {
-                            Direction::Below => eb.top >= sb.top && eb.top <= cand_y1,
-                            Direction::Above => eb.bottom <= sb.bottom && eb.bottom >= cand_y0,
+                            Direction::Below => eb.top <= cand_y1,
+                            Direction::Above => eb.bottom >= cand_y0,
                             _ => unreachable!(),
                         };
                         if !primary_ok {

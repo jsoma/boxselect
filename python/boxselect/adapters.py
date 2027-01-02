@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from boxselect import Page, infer_style_from_font
 
 __all__ = [
+    "from_madder",
     "from_madder_page",
     "from_pdfplumber",
     "from_pymupdf",
@@ -132,25 +133,41 @@ def _adapt_madder_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
 
 
 def from_madder_page(madder_page: Any) -> List[Dict[str, Any]]:
-    """Convert a ``madder.Page`` into canonical boxselect Element dicts."""
-    combined: List[Any] = []
-    combined.extend(getattr(madder_page, "words", ()) or ())
-    combined.extend(getattr(madder_page, "rects", ()) or ())
-    combined.extend(getattr(madder_page, "lines", ()) or ())
-    return _adapt_madder_elements(combined)
+    """Convert a ``madder.Page`` into canonical boxselect Element dicts.
+
+    Joins adjacent upright words into phrases using the same rule as
+    ``from_pymupdf`` and ``from_pdfplumber`` so multi-word ``:contains(...)``
+    queries match consistently across readers.
+    """
+    raw_words = _adapt_madder_elements(getattr(madder_page, "words", ()) or ())
+    joined_words = _join_words(
+        (None if w.get("direction") != "vertical" else i, w) for i, w in enumerate(raw_words)
+    )
+    shapes: List[Any] = []
+    shapes.extend(getattr(madder_page, "rects", ()) or ())
+    shapes.extend(getattr(madder_page, "lines", ()) or ())
+    return joined_words + _adapt_madder_elements(shapes)
 
 
-def page_from_madder(madder_page: Any) -> Page:
+def from_madder(madder_page: Any) -> Page:
     """Convert a ``madder.Page`` into a sized ``boxselect.Page`` preserving page dimensions."""
     elements = from_madder_page(madder_page)
-    w = getattr(madder_page, "width", None)
-    h = getattr(madder_page, "height", None)
+    bbox = getattr(madder_page, "bbox", None)
+    if bbox is not None and len(bbox) == 4:
+        w: Any = bbox[2]
+        h: Any = bbox[3]
+    else:
+        w = getattr(madder_page, "width", None)
+        h = getattr(madder_page, "height", None)
     return Page(
         elements,
         width=float(w) if w is not None else None,
         height=float(h) if h is not None else None,
         original=madder_page,
     )
+
+
+page_from_madder = from_madder
 
 
 def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, Any]]:
@@ -166,14 +183,20 @@ def _join_words(words: Iterable[Tuple[Any, Dict[str, Any]]]) -> List[Dict[str, A
         last = phrases[-1] if phrases else None
         if last is not None and line == last_line:
             (ax0, atop, ax1, abottom), (bx0, btop, bx1, bbottom) = last["bbox"], word["bbox"]
+            last_size = last.get("size")
+            word_size = word.get("size")
+            eff_last_size = float(last_size) if last_size is not None else (abottom - atop)
+            eff_word_size = float(word_size) if word_size is not None else (bbottom - btop)
             across = max(bx0 - ax1, ax0 - bx1, 0.0)
             down = max(btop - abottom, atop - bbottom, 0.0)
-            slack = 0.2 * word["size"]  # words read from a scan wobble a little
+            slack = 0.2 * eff_word_size  # words read from a scan wobble a little
             if (
-                all(last[k] == word[k] for k in ("font", "color"))
-                and abs(last["size"] - word["size"]) <= slack
+                last.get("text") is not None
+                and word.get("text") is not None
+                and all(last.get(k) == word.get(k) for k in ("font", "color", "bold", "italic", "source"))
+                and abs(eff_last_size - eff_word_size) <= slack
                 and (line is not None or abs(abottom - bbottom) <= slack)
-                and across + down <= word["size"] / 3
+                and across + down <= eff_word_size / 3
             ):
                 last["text"] += " " + word["text"]
                 last["bbox"] = [min(ax0, bx0), min(atop, btop), max(ax1, bx1), max(abottom, bbottom)]

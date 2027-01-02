@@ -163,14 +163,26 @@ def test_madder_independent_italic_direction_and_page_snapshot():
     v = page.find('text[direction="vertical"]')
     assert v is not None and v.text == "value"
 
-    # from_madder_page preserves direction and page_from_madder preserves page dimensions
+    # from_madder_page preserves direction and top-level from_madder preserves page dimensions & original
     vword = SimpleNamespace(
         x0=10.0, top=10.0, x1=20.0, bottom=50.0, text="Vert", direction="vertical"
     )
     mpage = SimpleNamespace(width=612.0, height=792.0, words=(vword,), rects=(), lines=())
     assert from_madder_page(mpage)[0]["direction"] == "vertical"
-    bp = page_from_madder(mpage)
+    bp = boxselect.from_madder(mpage)
     assert bp.width == 612.0 and bp.height == 792.0
+    assert bp.original is mpage
     assert bp.select_indices('text[direction="vertical"]') == [0]
+    assert page_from_madder is boxselect.from_madder
+
+    # from_madder joins adjacent upright words into phrases like from_pymupdf/from_pdfplumber
+    w1 = SimpleNamespace(x0=20.0, top=10.0, x1=60.0, bottom=21.0, text="Plants", size=11.0, bold=True)
+    w2 = SimpleNamespace(x0=63.0, top=10.0, x1=82.0, bottom=21.0, text="for", size=11.0, bold=True)
+    w3 = SimpleNamespace(x0=85.0, top=10.0, x1=110.0, bottom=21.0, text="sale", size=11.0, bold=True)
+    w4 = SimpleNamespace(x0=200.0, top=10.0, x1=230.0, bottom=21.0, text="Price", size=11.0, bold=True)
+    phrase_page = boxselect.from_madder(
+        SimpleNamespace(bbox=(0.0, 0.0, 300.0, 170.0), words=(w1, w2, w3, w4), rects=(), lines=())
+    )
+    assert [m.text for m in phrase_page.find_all("text")] == ["Plants for sale", "Price"]
 
     assert rescale_normalized_bbox([0.1, 0.2, 0.5, 0.8], 100.0, 200.0) == [10.0, 40.0, 50.0, 160.0]

@@ -33,6 +33,7 @@ __all__ = [
     "SelectorError",
     "SelectorParseError",
     "UnsupportedRegexFeatureError",
+    "from_madder",
     "from_pdfplumber",
     "from_pymupdf",
     "infer_style_from_font",
@@ -425,4 +426,4 @@ class Page:
         return Region(res, self) if res is not None else None
 
 
-from boxselect.adapters import from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)
+from boxselect.adapters import from_madder, from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)

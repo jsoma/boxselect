@@ -288,8 +288,7 @@ impl CompiledSelector {
 
     #[wasm_bindgen(js_name = selectIndices)]
     pub fn select_indices(&self, elements: JsElements) -> Result<Vec<usize>, JsValue> {
-        let elems: Vec<Element> =
-            serde_wasm_bindgen::from_value(elements.into()).map_err(js_serde_err)?;
+        let elems = parse_elements_js(elements)?;
         self.inner.select_indices(&elems).map_err(js_core_err)
     }
 }
@@ -305,8 +304,7 @@ pub fn referenced_fields_js(query: &str) -> Result<Vec<String>, JsValue> {
 #[wasm_bindgen(js_name = selectIndices)]
 pub fn select_indices_js(elements: JsElements, query: &str) -> Result<Vec<usize>, JsValue> {
     let sel = Selector::parse(query).map_err(js_core_err)?;
-    let elems: Vec<Element> =
-        serde_wasm_bindgen::from_value(elements.into()).map_err(js_serde_err)?;
+    let elems = parse_elements_js(elements)?;
     sel.select_indices(&elems).map_err(js_core_err)
 }
 
@@ -648,8 +646,7 @@ impl Page {
         width: Option<f64>,
         height: Option<f64>,
     ) -> Result<Page, JsValue> {
-        let elems: Vec<Element> =
-            serde_wasm_bindgen::from_value(elements.into()).map_err(js_serde_err)?;
+        let elems = parse_elements_js(elements)?;
         let core_page = CorePage::new(elems, width, height).map_err(js_core_err)?;
         Ok(Page {
             page: Rc::new(core_page),
@@ -856,6 +853,53 @@ fn parse_bbox_js(bbox: JsBBoxInput) -> Result<BBox, JsValue> {
         return BBox::new(coords[0], coords[1], coords[2], coords[3]).map_err(js_core_err);
     }
     serde_wasm_bindgen::from_value(val).map_err(|e| js_typed_err("invalid_bbox", &e.to_string()))
+}
+
+fn parse_elements_js(elements: JsElements) -> Result<Vec<Element>, JsValue> {
+    let val: JsValue = elements.into();
+    let Some(arr) = val.dyn_ref::<js_sys::Array>() else {
+        return serde_wasm_bindgen::from_value(val).map_err(js_serde_err);
+    };
+    let bbox_key = JsValue::from_str("bbox");
+    let mut out = Vec::with_capacity(arr.length() as usize);
+    for item in arr.iter() {
+        let normalized = if item.is_object() && !item.is_null() {
+            if let Ok(raw_bbox) = js_sys::Reflect::get(&item, &bbox_key) {
+                if let Some(f64_arr) = raw_bbox.dyn_ref::<js_sys::Float64Array>() {
+                    if f64_arr.length() != 4 {
+                        return Err(js_typed_err(
+                            "invalid_bbox",
+                            &format!("expected bbox with 4 coordinates, got {}", f64_arr.length()),
+                        ));
+                    }
+                    let mut coords = [0.0f64; 4];
+                    f64_arr.copy_to(&mut coords);
+                    // Validate finite and non-inverted edges before shallow cloning.
+                    let _ = BBox::new(coords[0], coords[1], coords[2], coords[3])
+                        .map_err(js_core_err)?;
+                    let clone = js_sys::Object::assign(
+                        &js_sys::Object::new(),
+                        item.unchecked_ref::<js_sys::Object>(),
+                    );
+                    let plain = js_sys::Array::new_with_length(4);
+                    for (i, v) in coords.iter().enumerate() {
+                        plain.set(i as u32, JsValue::from_f64(*v));
+                    }
+                    let _ = js_sys::Reflect::set(&clone, &bbox_key, &plain);
+                    JsValue::from(clone)
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
+        } else {
+            item
+        };
+        let el: Element = serde_wasm_bindgen::from_value(normalized).map_err(js_serde_err)?;
+        out.push(el);
+    }
+    Ok(out)
 }
 
 fn validate_dpi(dpi: Option<f64>) -> Result<f32, JsValue> {

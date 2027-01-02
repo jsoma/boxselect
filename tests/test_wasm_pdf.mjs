@@ -164,6 +164,17 @@ pageAreaImg.free();
 const inHits = Array.from(page.selectIn(rightRegion.bbox, "text"));
 assert.ok(inHits.includes(countMatch.index));
 
+// Float64Array bboxes also work in ElementInput.bbox across Page.fromElements, selectIndices, CompiledSelector (#29219)
+const elemInput = { kind: "text", text: idMatch.text, bbox: idMatch.bbox };
+const rebuiltPage = boxselect.Page.fromElements([elemInput], page.width, page.height);
+assert.equal(rebuiltPage.find("text").text, idMatch.text);
+assert.ok(elemInput.bbox instanceof Float64Array, "caller element must not be mutated");
+rebuiltPage.free();
+assert.deepEqual(Array.from(boxselect.selectIndices([elemInput], "text")), [0]);
+const cs = new boxselect.CompiledSelector("text");
+assert.deepEqual(Array.from(cs.selectIndices([elemInput])), [0]);
+cs.free();
+
 for (const bad of [
   new Float64Array([0, 0, 10]),
   new Float64Array([0, 0, 10, 10, 20]),
@@ -172,6 +183,14 @@ for (const bad of [
 ]) {
   assert.throws(() => page.renderArea(bad, 72), (e) => e instanceof Error && e.code === "invalid_bbox");
   assert.throws(() => page.selectIn(bad, "text"), (e) => e instanceof Error && e.code === "invalid_bbox");
+  assert.throws(
+    () => boxselect.Page.fromElements([{ kind: "text", text: "x", bbox: bad }]),
+    (e) => e instanceof Error && e.code === "invalid_bbox"
+  );
+  assert.throws(
+    () => boxselect.selectIndices([{ kind: "text", text: "x", bbox: bad }], "text"),
+    (e) => e instanceof Error && e.code === "invalid_bbox"
+  );
 }
 
 const matchImg = idMatch.render(72);

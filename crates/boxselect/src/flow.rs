@@ -576,53 +576,53 @@ impl Flow {
     ///   `start[i + 1]` (or the end of the flow for the last section).
     /// - When `opts.end` is `Some(end_sel)`, each section stops at the earliest `end_sel` match
     ///   strictly after `start[i]` (capped before `start[i + 1]` if no `end_sel` intervenes).
-    /// - Intermediate lazy PDF segments inside a section remain lazy without extra page loads.
+    /// - Lazy PDF segments (including each section's start and end boundaries) stay lazy so
+    ///   peak memory stays bounded even across thousands of sections.
     pub fn sections(&self, start: &Selector, opts: &SectionOptions) -> Result<Vec<Flow>, Error> {
-        let mut starts = self.find_all_with_overlap(start, opts.overlap)?;
+        let mut starts = self.find_section_anchors(start, opts.overlap)?;
         if starts.is_empty() {
             return Ok(Vec::new());
         }
         starts.sort_by(|a, b| {
             a.segment_index
                 .cmp(&b.segment_index)
-                .then_with(|| a.bbox().top.total_cmp(&b.bbox().top))
-                .then_with(|| a.bbox().x0.total_cmp(&b.bbox().x0))
-                .then_with(|| a.index.cmp(&b.index))
+                .then_with(|| a.bbox.top.total_cmp(&b.bbox.top))
+                .then_with(|| a.bbox.x0.total_cmp(&b.bbox.x0))
+                .then_with(|| a.elem_index.cmp(&b.elem_index))
         });
 
-        let mut ends: Vec<FlowMatch> = match &opts.end {
+        let ends: Vec<SectionAnchor> = match &opts.end {
             Some(end_sel) => {
-                let mut v = self.find_all_with_overlap(end_sel, opts.overlap)?;
+                let mut v = self.find_section_anchors(end_sel, opts.overlap)?;
                 v.sort_by(|a, b| {
                     a.segment_index
                         .cmp(&b.segment_index)
-                        .then_with(|| a.bbox().top.total_cmp(&b.bbox().top))
-                        .then_with(|| a.bbox().x0.total_cmp(&b.bbox().x0))
-                        .then_with(|| a.index.cmp(&b.index))
+                        .then_with(|| a.bbox.top.total_cmp(&b.bbox.top))
+                        .then_with(|| a.bbox.x0.total_cmp(&b.bbox.x0))
+                        .then_with(|| a.elem_index.cmp(&b.elem_index))
                 });
                 v
             }
             None => Vec::new(),
         };
-        let _ = &mut ends;
 
         let mut out = Vec::with_capacity(starts.len());
         for i in 0..starts.len() {
             let s_hit = &starts[i];
             let next_start = starts.get(i + 1);
-            let s_box = s_hit.bbox();
+            let s_box = s_hit.bbox;
 
             // Find earliest explicit `end` strictly after `s_hit` (and before `next_start` if any).
-            let chosen_end: Option<(&FlowMatch, bool)> = if opts.end.is_some() {
+            let chosen_end: Option<(&SectionAnchor, bool)> = if opts.end.is_some() {
                 let matching_end = ends.iter().find(|e| {
                     if e.segment_index < s_hit.segment_index {
                         return false;
                     }
                     if e.segment_index == s_hit.segment_index {
-                        if e.index == s_hit.index {
+                        if e.elem_index == s_hit.elem_index {
                             return false;
                         }
-                        let eb = e.bbox();
+                        let eb = e.bbox;
                         let e_center_y = 0.5 * (eb.top + eb.bottom);
                         let after_start = eb.top >= s_box.bottom
                             || (e_center_y > s_box.bottom && eb.top >= s_box.top);
@@ -634,9 +634,9 @@ impl Flow {
                         let cmp_next = e
                             .segment_index
                             .cmp(&ns.segment_index)
-                            .then_with(|| e.bbox().top.total_cmp(&ns.bbox().top))
-                            .then_with(|| e.bbox().x0.total_cmp(&ns.bbox().x0))
-                            .then_with(|| e.index.cmp(&ns.index));
+                            .then_with(|| e.bbox.top.total_cmp(&ns.bbox.top))
+                            .then_with(|| e.bbox.x0.total_cmp(&ns.bbox.x0))
+                            .then_with(|| e.elem_index.cmp(&ns.elem_index));
                         if cmp_next != std::cmp::Ordering::Less {
                             return false;
                         }
@@ -656,16 +656,146 @@ impl Flow {
         Ok(out)
     }
 
+    fn cropped_segment(&self, seg_idx: usize, region: Region) -> FlowSegment {
+        let mut seg = self.segments[seg_idx].clone();
+        seg.crops = vec![CropOp::Region(region)];
+        seg
+    }
+
+    fn find_section_anchors(
+        &self,
+        selector: &Selector,
+        overlap: Overlap,
+    ) -> Result<Vec<SectionAnchor>, Error> {
+        if self.segments.is_empty() {
+            return Ok(Vec::new());
+        }
+        if selector.branches.len() == 1 {
+            let branch = &selector.branches[0];
+            if !branch_needs_full_flow(branch) {
+                let mut out = Vec::new();
+                for (seg_idx, seg) in self.segments.iter().enumerate() {
+                    let part = seg.resolve()?;
+                    let hits = part
+                        .region
+                        .select_indices(&part.page.elements, selector, overlap)?;
+                    for elem_idx in hits {
+                        out.push(SectionAnchor {
+                            segment_index: seg_idx,
+                            elem_index: elem_idx,
+                            bbox: part.page.elements[elem_idx].bbox,
+                            seg_region: part.region.clone(),
+                        });
+                    }
+                }
+                return Ok(out);
+            }
+            if let Some(prefix_hits) =
+                self.eval_branch_streaming_prefix(&selector.raw, branch, overlap, false)?
+            {
+                let mut out = Vec::with_capacity(prefix_hits.len());
+                for (seg_idx, elem_idx, page, _) in prefix_hits {
+                    let seg_region = self.segments[seg_idx].resolve_region(&page)?;
+                    out.push(SectionAnchor {
+                        segment_index: seg_idx,
+                        elem_index: elem_idx,
+                        bbox: page.elements[elem_idx].bbox,
+                        seg_region,
+                    });
+                }
+                return Ok(out);
+            }
+        }
+
+        let mut out: Vec<SectionAnchor> = Vec::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        for branch in &selector.branches {
+            if !branch_needs_full_flow(branch) {
+                let single = Selector {
+                    raw: selector.raw.clone(),
+                    branches: vec![branch.clone()],
+                };
+                for (seg_idx, seg) in self.segments.iter().enumerate() {
+                    let part = seg.resolve()?;
+                    for elem_idx in part
+                        .region
+                        .select_indices(&part.page.elements, &single, overlap)?
+                    {
+                        if seen.insert((seg_idx, elem_idx)) {
+                            out.push(SectionAnchor {
+                                segment_index: seg_idx,
+                                elem_index: elem_idx,
+                                bbox: part.page.elements[elem_idx].bbox,
+                                seg_region: part.region.clone(),
+                            });
+                        }
+                    }
+                }
+            } else if let Some(prefix_hits) =
+                self.eval_branch_streaming_prefix(&selector.raw, branch, overlap, false)?
+            {
+                for (seg_idx, elem_idx, page, _) in prefix_hits {
+                    if seen.insert((seg_idx, elem_idx)) {
+                        let seg_region = self.segments[seg_idx].resolve_region(&page)?;
+                        out.push(SectionAnchor {
+                            segment_index: seg_idx,
+                            elem_index: elem_idx,
+                            bbox: page.elements[elem_idx].bbox,
+                            seg_region,
+                        });
+                    }
+                }
+            } else {
+                for anchor in self.eval_branch_full_flow_anchors(branch, overlap)? {
+                    if seen.insert((anchor.segment_index, anchor.elem_index)) {
+                        out.push(anchor);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn eval_branch_full_flow_anchors(
+        &self,
+        branch: &Branch,
+        overlap: Overlap,
+    ) -> Result<Vec<SectionAnchor>, Error> {
+        let mut seg_data: Vec<SegEvalData> = Vec::with_capacity(self.segments.len());
+        let mut seg_regions: Vec<Region> = Vec::with_capacity(self.segments.len());
+        for seg in self.segments.iter() {
+            let part = seg.resolve()?;
+            let scope = part.region.member_indices(&part.page.elements, overlap);
+            let ref_h = shared_ref_text_height(&part.page.elements);
+            seg_data.push(SegEvalData {
+                elements: part.page.elements.clone(),
+                scope,
+                ref_text_height: ref_h,
+            });
+            seg_regions.push(part.region);
+        }
+        let scored = eval_flow_steps(&branch.steps, &seg_data, None)?;
+        Ok(scored
+            .into_iter()
+            .map(|(s, i, _)| SectionAnchor {
+                segment_index: s,
+                elem_index: i,
+                bbox: seg_data[s].elements[i].bbox,
+                seg_region: seg_regions[s].clone(),
+            })
+            .collect())
+    }
+
     fn slice_section(
         &self,
-        start_hit: &FlowMatch,
+        start_hit: &SectionAnchor,
         include_start: bool,
-        end_spec: Option<(&FlowMatch, bool)>,
+        end_spec: Option<(&SectionAnchor, bool)>,
     ) -> Result<Flow, Error> {
         let s_seg_idx = start_hit.segment_index;
-        let s_reg = self.segments[s_seg_idx].resolve_region(&start_hit.page)?;
+        let s_reg = &start_hit.seg_region;
         let sb = s_reg.bbox;
-        let s_box = start_hit.bbox();
+        let s_box = start_hit.bbox;
         let raw_y0 = if include_start {
             s_box.top
         } else {
@@ -681,7 +811,7 @@ impl Flow {
         // Single-segment case: end lies in the same segment as start
         if let Some((e_hit, include_end)) = end_spec {
             if e_hit.segment_index == s_seg_idx {
-                let eb = e_hit.bbox();
+                let eb = e_hit.bbox;
                 let raw_y1 = if include_end { eb.bottom } else { eb.top };
                 let y1 = raw_y1.clamp(sb.top, sb.bottom);
                 let y1_inc = if y1 == sb.bottom {
@@ -703,11 +833,7 @@ impl Flow {
                     )
                 };
                 return Ok(Flow {
-                    segments: Arc::new(vec![FlowSegment {
-                        source: SegmentSource::Loaded(Arc::clone(&start_hit.page)),
-                        page_index: start_hit.page_index,
-                        crops: vec![CropOp::Region(region)],
-                    }]),
+                    segments: Arc::new(vec![self.cropped_segment(s_seg_idx, region)]),
                 });
             }
         }
@@ -724,11 +850,7 @@ impl Flow {
                     y1_inc: s_reg.edges.y1_inc,
                 },
             );
-            out_segments.push(FlowSegment {
-                source: SegmentSource::Loaded(Arc::clone(&start_hit.page)),
-                page_index: start_hit.page_index,
-                crops: vec![CropOp::Region(first_reg)],
-            });
+            out_segments.push(self.cropped_segment(s_seg_idx, first_reg));
         }
 
         let last_full_end = match end_spec {
@@ -741,9 +863,9 @@ impl Flow {
 
         if let Some((e_hit, include_end)) = end_spec {
             let e_seg_idx = e_hit.segment_index;
-            let e_reg = self.segments[e_seg_idx].resolve_region(&e_hit.page)?;
+            let e_reg = &e_hit.seg_region;
             let eb_seg = e_reg.bbox;
-            let eb = e_hit.bbox();
+            let eb = e_hit.bbox;
             let raw_y1 = if include_end { eb.bottom } else { eb.top };
             let y1 = raw_y1.clamp(eb_seg.top, eb_seg.bottom);
             let y1_inc = if y1 == eb_seg.bottom {
@@ -763,11 +885,7 @@ impl Flow {
                         y1_inc,
                     },
                 );
-                out_segments.push(FlowSegment {
-                    source: SegmentSource::Loaded(Arc::clone(&e_hit.page)),
-                    page_index: e_hit.page_index,
-                    crops: vec![CropOp::Region(last_reg)],
-                });
+                out_segments.push(self.cropped_segment(e_seg_idx, last_reg));
             }
         }
 
@@ -1089,6 +1207,13 @@ impl Flow {
         let scored = eval_flow_steps(&branch.steps, &seg_data, None)?;
         Ok(scored.into_iter().map(|(s, i, _)| (s, i)).collect())
     }
+}
+
+struct SectionAnchor {
+    segment_index: usize,
+    elem_index: usize,
+    bbox: BBox,
+    seg_region: Region,
 }
 
 struct SegEvalData {

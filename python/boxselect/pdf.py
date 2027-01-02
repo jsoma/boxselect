@@ -342,8 +342,7 @@ class Document:
         """Return a lazy :class:`boxselect.Flow` splitting every page into columns."""
         from boxselect import Flow
 
-        spec_arg = spec if isinstance(spec, (int, bool)) else list(spec)
-        return Flow._from_core(self._require_open().columns(spec_arg, gutter=float(gutter)))
+        return Flow._from_core(self._require_open().columns(spec, gutter=float(gutter)))
 
     def sections(
         self,

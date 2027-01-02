@@ -15,7 +15,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyIndexError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PySequence, PyTuple};
+use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PyInt, PySequence, PyString, PyTuple};
 
 create_exception!(_core, SelectorError, PyException);
 create_exception!(_core, SelectorParseError, SelectorError);
@@ -955,12 +955,20 @@ impl PyPage {
 }
 
 fn parse_py_columns(spec: &Bound<'_, PyAny>) -> PyResult<Columns> {
-    if spec.is_instance_of::<PyBool>() {
+    if spec.is_instance_of::<PyBool>()
+        || spec.is_instance_of::<PyString>()
+        || spec.is_instance_of::<PyBytes>()
+        || spec.is_instance_of::<PyByteArray>()
+        || spec.is_instance_of::<PyDict>()
+    {
         return Err(InvalidArgumentError::new_err(
-            "columns spec must be a positive integer or a sequence of x-coordinates, not bool",
+            "columns spec must be a positive integer or a sequence of x-coordinates",
         ));
     }
-    if let Ok(n) = spec.extract::<isize>() {
+    if spec.is_instance_of::<PyInt>() {
+        let n: isize = spec.extract().map_err(|_| {
+            InvalidArgumentError::new_err("column count must fit in a signed integer")
+        })?;
         if n < 1 {
             return Err(InvalidArgumentError::new_err(format!(
                 "column count must be at least 1, got {n}"
@@ -968,17 +976,23 @@ fn parse_py_columns(spec: &Bound<'_, PyAny>) -> PyResult<Columns> {
         }
         return Ok(Columns::Count(n as usize));
     }
-    if let Ok(seq) = spec.cast::<PySequence>() {
-        let len = seq.len()?;
-        let mut xs = Vec::with_capacity(len);
-        for i in 0..len {
-            let item = seq.get_item(i)?;
-            if item.is_instance_of::<PyBool>() {
+    if let Ok(iter) = spec.try_iter() {
+        let mut xs = Vec::new();
+        for item_res in iter {
+            let item = item_res?;
+            if item.is_instance_of::<PyBool>()
+                || item.is_instance_of::<PyString>()
+                || item.is_instance_of::<PyBytes>()
+                || item.is_instance_of::<PyByteArray>()
+            {
                 return Err(InvalidArgumentError::new_err(
-                    "column boundaries must be finite numbers, not bool",
+                    "column boundaries must be finite numbers",
                 ));
             }
-            xs.push(item.extract::<f64>()?);
+            let x: f64 = item.extract().map_err(|_| {
+                InvalidArgumentError::new_err("column boundaries must be finite numbers")
+            })?;
+            xs.push(x);
         }
         return Ok(Columns::Cuts(xs));
     }

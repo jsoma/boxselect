@@ -379,17 +379,19 @@ def test_newsletter_2col_columns_sections_and_validation():
         assert len(lazy_cols) == 4
         assert pdf._doc._pages_loaded == 0
 
-        # Validation rejects 0, bool, negative gutter, unsorted cuts
-        with pytest.raises(boxselect.InvalidArgumentError):
-            pdf.columns(0)
-        with pytest.raises(boxselect.InvalidArgumentError):
-            pdf.columns(True)  # type: ignore[arg-type]
+        # Validation rejects 0, bool, float, str, bytes, dict, negative gutter, unsorted cuts
+        for bad in (0, -2, True, False, 2.5, "2", b"12", None, {0: 1}, ["a", "b"], [300, 100]):
+            with pytest.raises(boxselect.InvalidArgumentError):
+                pdf.columns(bad)  # type: ignore[arg-type]
+            with pytest.raises(boxselect.InvalidArgumentError):
+                pdf.pages().columns(bad)  # type: ignore[arg-type]
         with pytest.raises(boxselect.InvalidArgumentError):
             pdf.columns(2, gutter=-5)
         with pytest.raises(boxselect.InvalidArgumentError):
-            pdf.columns([300, 100])
-        with pytest.raises(boxselect.InvalidArgumentError):
             pdf.columns([0, 10, 612], gutter=30)
+        # Generators of cuts still work
+        gen_cols = pdf.columns(x for x in (0, 306, 612))
+        assert len(gen_cols) == 4
 
         # Composed form 1: title.below().columns(2) + pdf[1:].columns(2)
         p0_body = pdf[0].find('text:contains("Spring Newsletter")').below(

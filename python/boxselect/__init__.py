@@ -1090,8 +1090,7 @@ class Flow:
         gutter: float = 0.0,
     ) -> Flow:
         """Split every segment lazily into columns in left-to-right reading order."""
-        spec_arg = spec if isinstance(spec, (int, bool)) else list(spec)
-        return Flow._from_core(self._inner.columns(spec_arg, gutter=float(gutter)))
+        return Flow._from_core(self._inner.columns(spec, gutter=float(gutter)))
 
     def sections(
         self,

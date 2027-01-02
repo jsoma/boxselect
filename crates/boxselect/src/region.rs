@@ -163,6 +163,36 @@ impl Region {
         }
     }
 
+    pub(crate) fn from_bbox_with_edges(bbox: BBox, edges: EdgeInclusivity) -> Self {
+        Self {
+            bbox,
+            source_idx: None,
+            endpoint_idx: None,
+            edges,
+            parent_scope: None,
+        }
+    }
+
+    pub(crate) fn empty_at(x: f64, y: f64) -> Self {
+        Self {
+            bbox: BBox {
+                x0: x,
+                top: y,
+                x1: x,
+                bottom: y,
+            },
+            source_idx: None,
+            endpoint_idx: None,
+            edges: EdgeInclusivity {
+                x0_inc: false,
+                x1_inc: false,
+                y0_inc: false,
+                y1_inc: false,
+            },
+            parent_scope: None,
+        }
+    }
+
     /// Return a new [`Region`] with its bounding box expanded (or shrunk with negative values)
     /// along each edge. Preserves edge inclusivity on unchanged edges so expanding `right`
     /// never reopens an excluded `top` edge (#27101).

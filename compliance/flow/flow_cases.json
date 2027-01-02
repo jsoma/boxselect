@@ -1,0 +1,332 @@
+{
+  "suite": "flow",
+  "cases": [
+    {
+      "name": "basic_find_all_across_pages",
+      "pages": [
+        {
+          "width": 200,
+          "height": 300,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 100, 22], "text": "Header", "size": 9 },
+            { "kind": "text", "bbox": [10, 60, 120, 74], "text": "Item 1", "size": 12 },
+            { "kind": "text", "bbox": [10, 275, 100, 287], "text": "Footer 1", "size": 9 }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 300,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 100, 22], "text": "Header", "size": 9 },
+            { "kind": "text", "bbox": [10, 60, 120, 74], "text": "Item 2", "size": 12 },
+            { "kind": "text", "bbox": [10, 120, 120, 144], "text": "Biggest", "size": 24, "bold": true },
+            { "kind": "text", "bbox": [10, 275, 100, 287], "text": "Footer 2", "size": 9 }
+          ]
+        }
+      ],
+      "query": "text:starts-with(\"Item\")",
+      "expected": [
+        { "segment": 0, "index": 1, "text": "Item 1" },
+        { "segment": 1, "index": 1, "text": "Item 2" }
+      ]
+    },
+    {
+      "name": "margins_strip_headers_and_footers",
+      "pages": [
+        {
+          "width": 200,
+          "height": 300,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 100, 22], "text": "Header", "size": 9 },
+            { "kind": "text", "bbox": [10, 60, 120, 74], "text": "Body 1", "size": 12 },
+            { "kind": "text", "bbox": [10, 275, 100, 287], "text": "Footer 1", "size": 9 }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 400,
+          "elements": [
+            { "kind": "text", "bbox": [10, 10, 100, 22], "text": "Header", "size": 9 },
+            { "kind": "text", "bbox": [10, 60, 120, 74], "text": "Body 2", "size": 12 },
+            { "kind": "text", "bbox": [10, 375, 100, 387], "text": "Footer 2", "size": 9 }
+          ]
+        }
+      ],
+      "margins": { "top": 40, "bottom": 40 },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 1, "text": "Body 1" },
+        { "segment": 1, "index": 1, "text": "Body 2" }
+      ]
+    },
+    {
+      "name": "whole_flow_max_aggregate",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 100, 36], "text": "Medium", "size": 16 }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 100, 44], "text": "Largest", "size": 24 },
+            { "kind": "text", "bbox": [10, 80, 100, 92], "text": "Small", "size": 12 }
+          ]
+        }
+      ],
+      "query": "text[size=max()]",
+      "expected": [
+        { "segment": 1, "index": 0, "text": "Largest" }
+      ]
+    },
+    {
+      "name": "whole_flow_positional_last_and_nth",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "A" },
+            { "kind": "text", "bbox": [10, 50, 80, 62], "text": "B" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "C" },
+            { "kind": "text", "bbox": [10, 50, 80, 62], "text": "D" }
+          ]
+        }
+      ],
+      "query": "text:last",
+      "expected": [
+        { "segment": 1, "index": 1, "text": "D" }
+      ]
+    },
+    {
+      "name": "left_to_right_first_then_contains_is_empty",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "First" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "Target" }
+          ]
+        }
+      ],
+      "query": "text:first:contains(\"Target\")",
+      "expected": []
+    },
+    {
+      "name": "left_to_right_contains_then_first_matches_page_two",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "First" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "Target 1" },
+            { "kind": "text", "bbox": [10, 60, 80, 72], "text": "Target 2" }
+          ]
+        }
+      ],
+      "query": "text:contains(\"Target\"):first",
+      "expected": [
+        { "segment": 1, "index": 0, "text": "Target 1" }
+      ]
+    },
+    {
+      "name": "union_preserves_branch_order_and_dedups",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "Alpha", "bold": true }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 32], "text": "Beta", "italic": true },
+            { "kind": "text", "bbox": [10, 60, 80, 72], "text": "Alpha", "bold": true }
+          ]
+        }
+      ],
+      "query": "text:italic, text:bold",
+      "expected": [
+        { "segment": 1, "index": 0, "text": "Beta" },
+        { "segment": 0, "index": 0, "text": "Alpha" },
+        { "segment": 1, "index": 1, "text": "Alpha" }
+      ]
+    },
+    {
+      "name": "spatial_combinator_stays_within_each_segment",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "rect", "bbox": [5, 10, 100, 60], "filled": true }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 80, 40], "text": "Not inside page 0 rect" },
+            { "kind": "rect", "bbox": [5, 100, 100, 150], "filled": true },
+            { "kind": "text", "bbox": [10, 110, 80, 130], "text": "Inside page 1 rect" }
+          ]
+        }
+      ],
+      "query": "rect > text",
+      "expected": [
+        { "segment": 1, "index": 2, "text": "Inside page 1 rect" }
+      ]
+    },
+    {
+      "name": "ocr_ranks_across_entire_flow",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 120, 32], "text": "New York, NY" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 120, 32], "text": "New York, N.Y." }
+          ]
+        }
+      ],
+      "query": "text:ocr(\"New Y0rk, N.Y.\")",
+      "expected": [
+        { "segment": 1, "index": 0, "text": "New York, N.Y." },
+        { "segment": 0, "index": 0, "text": "New York, NY" }
+      ]
+    },
+    {
+      "name": "cross_page_below_until",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 100, 32], "text": "Before" },
+            { "kind": "text", "bbox": [10, 80, 100, 92], "text": "Start", "bold": true },
+            { "kind": "text", "bbox": [10, 140, 100, 152], "text": "Row 1" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 30, 100, 42], "text": "Row 2" },
+            { "kind": "text", "bbox": [10, 100, 100, 112], "text": "End", "bold": true },
+            { "kind": "text", "bbox": [10, 160, 100, 172], "text": "After" }
+          ]
+        }
+      ],
+      "anchor_query": "text:contains(\"Start\")",
+      "direction": "below",
+      "direction_options": {
+        "until": "text:contains(\"End\")",
+        "include_source": false,
+        "include_endpoint": false
+      },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 2, "text": "Row 1" },
+        { "segment": 1, "index": 0, "text": "Row 2" }
+      ]
+    },
+    {
+      "name": "cross_page_above_until",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 100, 32], "text": "Top Banner" },
+            { "kind": "text", "bbox": [10, 90, 100, 102], "text": "Start", "bold": true },
+            { "kind": "text", "bbox": [10, 150, 100, 162], "text": "Mid 1" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 30, 100, 42], "text": "Mid 2" },
+            { "kind": "text", "bbox": [10, 110, 100, 122], "text": "Anchor", "bold": true }
+          ]
+        }
+      ],
+      "anchor_query": "text:contains(\"Anchor\")",
+      "direction": "above",
+      "direction_options": {
+        "until": "text:contains(\"Start\")",
+        "include_source": false,
+        "include_endpoint": false
+      },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 2, "text": "Mid 1" },
+        { "segment": 1, "index": 0, "text": "Mid 2" }
+      ]
+    },
+    {
+      "name": "cross_page_below_size_budget_carries_over",
+      "pages": [
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 140, 100, 150], "text": "Start" },
+            { "kind": "text", "bbox": [10, 170, 100, 180], "text": "In Page 0" }
+          ]
+        },
+        {
+          "width": 200,
+          "height": 200,
+          "elements": [
+            { "kind": "text", "bbox": [10, 20, 100, 30], "text": "In Page 1" },
+            { "kind": "text", "bbox": [10, 120, 100, 130], "text": "Too Far" }
+          ]
+        }
+      ],
+      "anchor_query": "text:contains(\"Start\")",
+      "direction": "below",
+      "direction_options": {
+        "size": 100
+      },
+      "query": "text",
+      "expected": [
+        { "segment": 0, "index": 1, "text": "In Page 0" },
+        { "segment": 1, "index": 0, "text": "In Page 1" }
+      ]
+    }
+  ]
+}

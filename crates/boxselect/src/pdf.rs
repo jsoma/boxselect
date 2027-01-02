@@ -220,15 +220,19 @@ pub fn page_from_pageful(page: pageful::Page, single_words: bool) -> Result<Page
 }
 
 /// An open PDF document backed by [`pageful::Document`].
+#[derive(Clone)]
 pub struct PdfDocument {
-    doc: pageful::Document,
+    doc: Arc<pageful::Document>,
     single_words: bool,
 }
 
 impl PdfDocument {
     /// Wrap an already-opened [`pageful::Document`] with the given word-splitting mode.
     pub fn from_pageful(doc: pageful::Document, single_words: bool) -> Self {
-        Self { doc, single_words }
+        Self {
+            doc: Arc::new(doc),
+            single_words,
+        }
     }
 
     /// Open a PDF from shared bytes in memory without copying them.
@@ -239,7 +243,7 @@ impl PdfDocument {
         let doc = pageful::Document::from_shared_with_password(bytes, &options.password)
             .map_err(map_pageful_err)?;
         Ok(Self {
-            doc,
+            doc: Arc::new(doc),
             single_words: options.words,
         })
     }
@@ -252,7 +256,7 @@ impl PdfDocument {
         let doc = pageful::Document::from_bytes_with_password(bytes, &options.password)
             .map_err(map_pageful_err)?;
         Ok(Self {
-            doc,
+            doc: Arc::new(doc),
             single_words: options.words,
         })
     }
@@ -267,7 +271,7 @@ impl PdfDocument {
         let doc = pageful::Document::open_with_password(path, &options.password)
             .map_err(map_pageful_err)?;
         Ok(Self {
-            doc,
+            doc: Arc::new(doc),
             single_words: options.words,
         })
     }
@@ -291,6 +295,56 @@ impl PdfDocument {
     /// Render page *index* (0-based) at *dpi* pixels per inch into an RGBA [`pageful::ImageBuf`].
     pub fn render_page(&self, index: usize, dpi: f32) -> Result<pageful::ImageBuf, Error> {
         self.doc.render_page(index, dpi).map_err(map_pageful_err)
+    }
+
+    /// Return a lazy multi-page [`Flow`] covering page indices `start..end` (clamped to page count).
+    pub fn pages_range(&self, start: usize, end: usize) -> crate::flow::Flow {
+        crate::flow::Flow::from_pdf_range(self.clone(), start, end)
+    }
+
+    /// Trim uniform margins off every page lazily, returning a [`Flow`].
+    pub fn margins(
+        &self,
+        top: f64,
+        bottom: f64,
+        left: f64,
+        right: f64,
+    ) -> Result<crate::flow::Flow, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).margins(top, bottom, left, right)
+    }
+
+    /// Crop every page lazily to *bbox*, returning a [`Flow`].
+    pub fn crop(&self, bbox: BBox) -> crate::flow::Flow {
+        crate::flow::Flow::from_pdf(self.clone()).crop(bbox)
+    }
+
+    /// Find the first matching element across all pages, loading pages lazily until found.
+    ///
+    /// Note: selectors containing whole-flow aggregates such as `[size=max()]` must inspect
+    /// every page even when the winning match is on page 0.
+    pub fn find(
+        &self,
+        selector: &crate::ast::Selector,
+    ) -> Result<Option<crate::flow::FlowMatch>, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).find(selector)
+    }
+
+    /// Find all matching elements across all pages in reading order.
+    pub fn find_all(
+        &self,
+        selector: &crate::ast::Selector,
+    ) -> Result<Vec<crate::flow::FlowMatch>, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).find_all(selector)
+    }
+
+    /// Materialize every page as a [`FlowPart`].
+    pub fn parts(&self) -> Result<Vec<crate::flow::FlowPart>, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).parts()
+    }
+
+    /// Stack all pages vertically into a single virtual [`StackedPage`].
+    pub fn stack(&self) -> Result<crate::flow::StackedPage, Error> {
+        crate::flow::Flow::from_pdf(self.clone()).stack()
     }
 }
 

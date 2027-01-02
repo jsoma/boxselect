@@ -24,11 +24,14 @@ from boxselect._core import (
 __all__ = [
     "Char",
     "Document",
+    "Flow",
+    "FlowMatch",
     "Line",
     "Link",
     "Picture",
     "Rect",
     "Region",
+    "StackedPage",
     "Word",
     "InvalidArgumentError",
     "InvalidBBoxError",
@@ -367,6 +370,9 @@ class Region:
         """Render this region's bounding box as PNG bytes at *dpi* pixels per inch."""
         return self._page.render_png(dpi, area=self.bbox)
 
+    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+        return Flow([self, other])
+
 
 class Page:
     """Stateful page holding positioned elements in Rust memory for repeated queries and directional regions.
@@ -551,6 +557,411 @@ class Page:
             offset=offset,
         )
         return Region(res, self) if res is not None else None
+
+    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+        return Flow([self, other])
+
+
+def _unwrap_flow_item(item: Any) -> Any:
+    if isinstance(item, Flow):
+        return item._inner
+    if isinstance(item, Page):
+        return item._inner
+    if isinstance(item, Region):
+        return item._inner
+    if isinstance(item, Document):
+        return item._require_open()
+    raise TypeError(
+        f"Flow items must be Page, Region, Flow, or Document objects, got {type(item).__name__!r}"
+    )
+
+
+class FlowMatch:
+    """Navigable match returned by ``Flow.find()`` / ``Document.find()``, pinned to its physical page."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self._page = Page._from_core(inner.page)
+        self._index: int = int(inner.index)
+        self._page_index: Optional[int] = inner.page_index
+        self._segment_index: int = int(inner.segment_index)
+
+    @property
+    def page(self) -> Page:
+        return self._page
+
+    @property
+    def page_index(self) -> Optional[int]:
+        return self._page_index
+
+    @property
+    def segment_index(self) -> int:
+        return self._segment_index
+
+    @property
+    def index(self) -> int:
+        return self._index
+
+    @cached_property
+    def _snapshot(self) -> Dict[str, Any]:
+        return self._inner.element_dict()
+
+    @property
+    def element(self) -> Dict[str, Any]:
+        return dict(self._snapshot)
+
+    @property
+    def kind(self) -> str:
+        return self._snapshot["kind"]
+
+    @property
+    def bbox(self) -> Tuple[float, float, float, float]:
+        return tuple(self._snapshot["bbox"])
+
+    @property
+    def text(self) -> Optional[str]:
+        return self._snapshot["text"]
+
+    @property
+    def font(self) -> Optional[str]:
+        return self._snapshot["font"]
+
+    @property
+    def size(self) -> Optional[float]:
+        return self._snapshot["size"]
+
+    @property
+    def bold(self) -> Optional[bool]:
+        return self._snapshot["bold"]
+
+    @property
+    def italic(self) -> Optional[bool]:
+        return self._snapshot["italic"]
+
+    @property
+    def color(self) -> Optional[str]:
+        return self._snapshot["color"]
+
+    @property
+    def stroke_color(self) -> Optional[str]:
+        return self._snapshot["stroke_color"]
+
+    @property
+    def filled(self) -> Optional[bool]:
+        return self._snapshot["filled"]
+
+    @property
+    def stroked(self) -> Optional[bool]:
+        return self._snapshot["stroked"]
+
+    @property
+    def linewidth(self) -> Optional[float]:
+        return self._snapshot["linewidth"]
+
+    @property
+    def source(self) -> Optional[str]:
+        return self._snapshot["source"]
+
+    @property
+    def direction(self) -> Optional[str]:
+        return self._snapshot["direction"]
+
+    @property
+    def confidence(self) -> Optional[float]:
+        return self._snapshot["confidence"]
+
+    @property
+    def attrs(self) -> Dict[str, Any]:
+        return dict(self._snapshot["attrs"])
+
+    def below(
+        self,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Flow:
+        until_arg = _unwrap_query(until) if until is not None else None
+        return Flow._from_core(
+            self._inner.below(
+                until=until_arg,
+                size=size,
+                cross_size=cross_size,
+                include_source=include_source,
+                include_endpoint=include_endpoint,
+                offset=offset,
+            )
+        )
+
+    def above(
+        self,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Flow:
+        until_arg = _unwrap_query(until) if until is not None else None
+        return Flow._from_core(
+            self._inner.above(
+                until=until_arg,
+                size=size,
+                cross_size=cross_size,
+                include_source=include_source,
+                include_endpoint=include_endpoint,
+                offset=offset,
+            )
+        )
+
+    def left(
+        self,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Region:
+        until_arg = _unwrap_query(until) if until is not None else None
+        return Region(
+            self._inner.left(
+                until=until_arg,
+                size=size,
+                cross_size=cross_size,
+                include_source=include_source,
+                include_endpoint=include_endpoint,
+                offset=offset,
+            ),
+            self._page,
+        )
+
+    def right(
+        self,
+        *,
+        until: Optional[QueryLike] = None,
+        size: Optional[float] = None,
+        cross_size: Optional[str] = None,
+        include_source: bool = False,
+        include_endpoint: bool = True,
+        offset: float = 0.0,
+    ) -> Region:
+        until_arg = _unwrap_query(until) if until is not None else None
+        return Region(
+            self._inner.right(
+                until=until_arg,
+                size=size,
+                cross_size=cross_size,
+                include_source=include_source,
+                include_endpoint=include_endpoint,
+                offset=offset,
+            ),
+            self._page,
+        )
+
+    def render(self, dpi: float = 144.0) -> Any:
+        """Render this match's bounding box at *dpi* pixels per inch."""
+        data, width, height, mode = self._inner.render(float(dpi))
+        return Page._wrap_rendered(data, width, height, mode)
+
+    def render_png(self, dpi: float = 144.0) -> bytes:
+        """Render this match's bounding box as PNG bytes at *dpi* pixels per inch."""
+        return bytes(self._inner.render_png(float(dpi)))
+
+    def __repr__(self) -> str:
+        return (
+            f"FlowMatch(page_index={self._page_index!r}, index={self._index}, "
+            f"kind={self.kind!r}, text={self.text!r})"
+        )
+
+
+class StackedPage:
+    """Virtual page formed by stacking every segment of a :class:`Flow` vertically.
+
+    Duck-types a single :class:`Page` for ``madder.find_table(...)`` and ``inkcue.styles(...)``
+    while :meth:`locate` maps any stacked box back to its physical page :class:`Region` part(s).
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.original: Any = None
+        self._source_parts_cache: Optional[tuple] = None
+        self._page_cache: Optional[Page] = None
+
+    def _source_parts(self) -> Optional[tuple]:
+        if not self._inner.has_pdf:
+            return None
+        if self._source_parts_cache is None:
+            raw = self._inner.source_parts()
+            if raw is None:
+                return None
+            self._source_parts_cache = _unpack_source_parts(raw)
+        return self._source_parts_cache
+
+    def _as_page(self) -> Page:
+        if self._page_cache is None:
+            self._page_cache = Page._from_core(self._inner.to_page())
+        return self._page_cache
+
+    @property
+    def width(self) -> float:
+        return self._inner.width
+
+    @property
+    def height(self) -> float:
+        return self._inner.height
+
+    @property
+    def bbox(self) -> Tuple[float, float, float, float]:
+        return tuple(self._inner.bbox)
+
+    @property
+    def chars(self) -> Optional[Tuple[Char, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[0]
+
+    @property
+    def words(self) -> Optional[Tuple[Word, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[1]
+
+    @property
+    def lines(self) -> Optional[Tuple[Line, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[2]
+
+    @property
+    def rects(self) -> Optional[Tuple[Rect, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[3]
+
+    @property
+    def pictures(self) -> Optional[Tuple[Picture, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[4]
+
+    @property
+    def links(self) -> Optional[Tuple[Link, ...]]:
+        parts = self._source_parts()
+        return None if parts is None else parts[5]
+
+    @property
+    def elements(self) -> List[Dict[str, Any]]:
+        return self._inner.all_elements()
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+    def select_indices(self, query: QueryLike) -> List[int]:
+        return list(self._inner.select_indices(_unwrap_query(query)))
+
+    def find(self, query: QueryLike) -> Optional[Match]:
+        return self._as_page().find(query)
+
+    def find_all(self, query: QueryLike) -> List[Match]:
+        return self._as_page().find_all(query)
+
+    def render(
+        self,
+        dpi: float = 144.0,
+        *,
+        area: Optional[Union[Sequence[float], Dict[str, float]]] = None,
+    ) -> Any:
+        area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
+        data, width, height, mode = self._inner.render(float(dpi), area=area_arg)
+        return Page._wrap_rendered(data, width, height, mode)
+
+    def render_png(
+        self,
+        dpi: float = 144.0,
+        *,
+        area: Optional[Union[Sequence[float], Dict[str, float]]] = None,
+    ) -> bytes:
+        area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
+        return bytes(self._inner.render_png(float(dpi), area=area_arg))
+
+    def locate(self, bbox: Union[Sequence[float], Dict[str, float]]) -> List[Region]:
+        """Map *bbox* in stacked coordinates back to physical :class:`Region` part(s)."""
+        bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
+        return [Region(r, Page._from_core(p)) for p, r, _ in self._inner.locate(bbox_arg)]
+
+    def __repr__(self) -> str:
+        return f"StackedPage(width={self.width:.1f}, height={self.height:.1f}, elements={len(self)})"
+
+
+class Flow:
+    """Ordered sequence of page segments supporting cross-page queries, margins, and stacking."""
+
+    def __init__(self, items: Iterable[Union[Page, Region, Flow, Document]] = ()) -> None:
+        raw_items = [_unwrap_flow_item(item) for item in items]
+        self._inner = _core.Flow.from_items(raw_items)
+
+    @classmethod
+    def _from_core(cls, inner: Any) -> Flow:
+        obj = cls.__new__(cls)
+        obj._inner = inner
+        return obj
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+    def __add__(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+        other_flow = other if isinstance(other, Flow) else Flow([other])
+        return Flow._from_core(self._inner.concat(other_flow._inner))
+
+    def concat(self, other: Union[Flow, Region, Page, Document]) -> Flow:
+        return self + other
+
+    def margins(
+        self,
+        *,
+        top: float = 0.0,
+        bottom: float = 0.0,
+        left: float = 0.0,
+        right: float = 0.0,
+    ) -> Flow:
+        """Return a new :class:`Flow` with non-negative margins trimmed off every segment."""
+        return Flow._from_core(self._inner.margins(top=top, bottom=bottom, left=left, right=right))
+
+    def crop(self, bbox: Union[Sequence[float], Dict[str, float]]) -> Flow:
+        """Return a new :class:`Flow` cropping every segment to *bbox*."""
+        bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
+        return Flow._from_core(self._inner.crop(bbox_arg))
+
+    @property
+    def parts(self) -> List[Region]:
+        """Materialize every segment as a :class:`Region` bound to its physical :class:`Page`."""
+        return [Region(r, Page._from_core(p)) for p, r, _ in self._inner.parts()]
+
+    def find(self, query: QueryLike, *, overlap: str = "center") -> Optional[FlowMatch]:
+        """Find the first matching element across the flow in reading order.
+
+        Selectors with whole-flow aggregates (such as ``text[size=max()]``) inspect every
+        segment first; streaming-safe selectors stop at the first matching segment.
+        """
+        hit = self._inner.find(_unwrap_query(query), overlap=overlap)
+        return FlowMatch(hit) if hit is not None else None
+
+    def find_all(self, query: QueryLike, *, overlap: str = "center") -> List[FlowMatch]:
+        """Find all matching elements across the flow in reading order."""
+        return [FlowMatch(h) for h in self._inner.find_all(_unwrap_query(query), overlap=overlap)]
+
+    def stack(self) -> StackedPage:
+        """Stack every segment vertically into a virtual :class:`StackedPage`."""
+        return StackedPage(self._inner.stack())
+
+    def locate(self, bbox: Union[Sequence[float], Dict[str, float]]) -> List[Region]:
+        """Map *bbox* in stacked coordinates back to physical :class:`Region` part(s)."""
+        bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
+        return [Region(r, Page._from_core(p)) for p, r, _ in self._inner.locate(bbox_arg)]
+
+    def __repr__(self) -> str:
+        return f"Flow(segments={len(self)})"
 
 
 from boxselect.adapters import from_madder, from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)

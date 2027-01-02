@@ -1,0 +1,1759 @@
+//! Multi-page and multi-segment [`Flow`], navigable [`FlowMatch`], and virtual [`StackedPage`].
+//!
+//! A [`Flow`] is an ordered sequence of rectangular page segments (backed by in-memory [`Page`]
+//! values or lazy [`PdfDocument`](crate::PdfDocument) page references). Selectors evaluate
+//! spatial clauses within each segment's own page coordinates while positional clauses
+//! (`:first`, `:last`, `:nth`, `:slice`, `:limit`), `:ocr`, `,` unions, and aggregates
+//! (`size=max()`, `avg()`, `median()`, `mode()`, `closest(...)`) operate across the whole flow
+//! in reading order.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::ast::{AttrOp, AttrValue, Branch, Clause, Compound, Pseudo, Selector};
+use crate::error::Error;
+use crate::eval::{
+    apply_python_slice, compute_aggregate_refs, eval_branch, has_ocr_pseudo, has_reordering_slice,
+    is_origin_coord_field, match_attribute, resolve_bool_field, select_indices_in_scope_unchecked,
+    shared_ref_text_height,
+};
+use crate::fuzzy::ocr_score;
+use crate::geometry::{BBox, Element, Kind, Overlap};
+use crate::parser::compile_regex;
+#[cfg(feature = "pdf")]
+use crate::pdf::PdfDocument;
+use crate::region::{CrossSize, Direction, EdgeInclusivity, Match, Page, Region, RegionOptions};
+
+/// One materialized rectangular segment of a [`Flow`].
+#[derive(Clone, Debug)]
+pub struct FlowPart {
+    pub page: Arc<Page>,
+    pub region: Region,
+    pub page_index: Option<usize>,
+}
+
+#[derive(Clone)]
+enum SegmentSource {
+    Loaded(Arc<Page>),
+    #[cfg(feature = "pdf")]
+    Lazy {
+        doc: PdfDocument,
+        page_index: usize,
+    },
+}
+
+impl std::fmt::Debug for SegmentSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SegmentSource::Loaded(p) => f
+                .debug_struct("Loaded")
+                .field("width", &p.width)
+                .field("height", &p.height)
+                .finish(),
+            #[cfg(feature = "pdf")]
+            SegmentSource::Lazy { page_index, .. } => {
+                f.debug_struct("Lazy").field("page_index", page_index).finish()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum CropOp {
+    Region(Region),
+    Margins {
+        top: f64,
+        bottom: f64,
+        left: f64,
+        right: f64,
+    },
+    Crop(BBox),
+}
+
+#[derive(Clone, Debug)]
+struct FlowSegment {
+    source: SegmentSource,
+    page_index: Option<usize>,
+    crops: Vec<CropOp>,
+}
+
+impl FlowSegment {
+    fn resolve(&self) -> Result<FlowPart, Error> {
+        let page = match &self.source {
+            SegmentSource::Loaded(p) => Arc::clone(p),
+            #[cfg(feature = "pdf")]
+            SegmentSource::Lazy { doc, page_index } => Arc::new(doc.page(*page_index)?),
+        };
+        let mut region = Region::from_bbox_with_edges(
+            BBox::new(0.0, 0.0, page.width, page.height)?,
+            EdgeInclusivity::CLOSED,
+        );
+        for op in &self.crops {
+            region = apply_crop_op(&region, op)?;
+        }
+        Ok(FlowPart {
+            page,
+            region,
+            page_index: self.page_index,
+        })
+    }
+}
+
+fn apply_crop_op(region: &Region, op: &CropOp) -> Result<Region, Error> {
+    match op {
+        CropOp::Region(r) => Ok(r.clone()),
+        CropOp::Margins {
+            top,
+            bottom,
+            left,
+            right,
+        } => {
+            let x0 = region.bbox.x0 + left;
+            let x1 = region.bbox.x1 - right;
+            let y0 = region.bbox.top + top;
+            let y1 = region.bbox.bottom - bottom;
+            if x1 < x0 || y1 < y0 {
+                return Ok(Region::empty_at(
+                    region.bbox.x0.max(x0).min(region.bbox.x1),
+                    region.bbox.top.max(y0).min(region.bbox.bottom),
+                ));
+            }
+            let edges = EdgeInclusivity {
+                x0_inc: if *left > 0.0 { true } else { region.edges.x0_inc },
+                x1_inc: if *right > 0.0 { true } else { region.edges.x1_inc },
+                y0_inc: if *top > 0.0 { true } else { region.edges.y0_inc },
+                y1_inc: if *bottom > 0.0 { true } else { region.edges.y1_inc },
+            };
+            Ok(Region::from_bbox_with_edges(BBox::new(x0, y0, x1, y1)?, edges))
+        }
+        CropOp::Crop(b) => {
+            let x0 = region.bbox.x0.max(b.x0);
+            let x1 = region.bbox.x1.min(b.x1);
+            let y0 = region.bbox.top.max(b.top);
+            let y1 = region.bbox.bottom.min(b.bottom);
+            if x1 < x0 || y1 < y0 {
+                return Ok(Region::empty_at(x0.min(region.bbox.x1), y0.min(region.bbox.bottom)));
+            }
+            let edges = EdgeInclusivity {
+                x0_inc: if b.x0 > region.bbox.x0 { true } else { region.edges.x0_inc },
+                x1_inc: if b.x1 < region.bbox.x1 { true } else { region.edges.x1_inc },
+                y0_inc: if b.top > region.bbox.top { true } else { region.edges.y0_inc },
+                y1_inc: if b.bottom < region.bbox.bottom {
+                    true
+                } else {
+                    region.edges.y1_inc
+                },
+            };
+            Ok(Region::from_bbox_with_edges(BBox::new(x0, y0, x1, y1)?, edges))
+        }
+    }
+}
+
+/// An ordered sequence of rectangular page segments that supports cross-page/cross-segment
+/// selectors, directional navigation, margin trimming, concatenation, and stacked-page views.
+#[derive(Clone, Debug, Default)]
+pub struct Flow {
+    segments: Vec<FlowSegment>,
+}
+
+impl Flow {
+    /// Construct an empty flow.
+    pub fn empty() -> Self {
+        Self {
+            segments: Vec::new(),
+        }
+    }
+
+    /// Construct a flow from an ordered sequence of in-memory [`Page`] values.
+    pub fn from_pages(pages: Vec<Arc<Page>>) -> Self {
+        let segments = pages
+            .into_iter()
+            .enumerate()
+            .map(|(i, page)| FlowSegment {
+                source: SegmentSource::Loaded(page),
+                page_index: Some(i),
+                crops: Vec::new(),
+            })
+            .collect();
+        Self { segments }
+    }
+
+    /// Construct a flow from explicit [`FlowPart`] segments.
+    pub fn from_parts(parts: Vec<FlowPart>) -> Self {
+        let segments = parts
+            .into_iter()
+            .map(|part| FlowSegment {
+                source: SegmentSource::Loaded(part.page),
+                page_index: part.page_index,
+                crops: vec![CropOp::Region(part.region)],
+            })
+            .collect();
+        Self { segments }
+    }
+
+    /// Construct a lazy flow covering every page of a [`PdfDocument`].
+    #[cfg(feature = "pdf")]
+    pub fn from_pdf(doc: PdfDocument) -> Self {
+        let n = doc.page_count();
+        Self::from_pdf_range(doc, 0, n)
+    }
+
+    /// Construct a lazy flow covering page indices `start..end` (clamped to `doc.page_count()`).
+    #[cfg(feature = "pdf")]
+    pub fn from_pdf_range(doc: PdfDocument, start: usize, end: usize) -> Self {
+        let n = doc.page_count();
+        let s = start.min(n);
+        let e = end.min(n);
+        let segments = if s < e {
+            (s..e)
+                .map(|i| FlowSegment {
+                    source: SegmentSource::Lazy {
+                        doc: doc.clone(),
+                        page_index: i,
+                    },
+                    page_index: Some(i),
+                    crops: Vec::new(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self { segments }
+    }
+
+    /// Number of segments in this flow.
+    pub fn len(&self) -> usize {
+        self.segments.len()
+    }
+
+    /// Whether this flow contains zero segments.
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    /// Concatenate two flows in reading order without mutating either input.
+    pub fn concat(&self, other: &Flow) -> Flow {
+        let mut segments = Vec::with_capacity(self.segments.len() + other.segments.len());
+        segments.extend(self.segments.iter().cloned());
+        segments.extend(other.segments.iter().cloned());
+        Flow { segments }
+    }
+
+    /// Return a new [`Flow`] with non-negative margins trimmed off every segment lazily.
+    pub fn margins(&self, top: f64, bottom: f64, left: f64, right: f64) -> Result<Flow, Error> {
+        for (name, val) in [
+            ("top", top),
+            ("bottom", bottom),
+            ("left", left),
+            ("right", right),
+        ] {
+            if !val.is_finite() || val < 0.0 {
+                return Err(Error::InvalidArgument(format!(
+                    "margin {name} must be a finite non-negative number, got {val}"
+                )));
+            }
+        }
+        let op = CropOp::Margins {
+            top,
+            bottom,
+            left,
+            right,
+        };
+        let segments = self
+            .segments
+            .iter()
+            .cloned()
+            .map(|mut seg| {
+                seg.crops.push(op.clone());
+                seg
+            })
+            .collect();
+        Ok(Flow { segments })
+    }
+
+    /// Return a new [`Flow`] with every segment cropped to the intersection with *bbox* lazily.
+    pub fn crop(&self, bbox: BBox) -> Flow {
+        let segments = self
+            .segments
+            .iter()
+            .cloned()
+            .map(|mut seg| {
+                seg.crops.push(CropOp::Crop(bbox));
+                seg
+            })
+            .collect();
+        Flow { segments }
+    }
+
+    /// Materialize every segment into a [`FlowPart`].
+    pub fn parts(&self) -> Result<Vec<FlowPart>, Error> {
+        let mut out = Vec::with_capacity(self.segments.len());
+        for seg in &self.segments {
+            out.push(seg.resolve()?);
+        }
+        Ok(out)
+    }
+
+    /// Return the first matching element across the flow using [`Overlap::Center`].
+    ///
+    /// Selectors without cross-segment aggregates, `:ocr`, or end-relative positional clauses
+    /// stream lazily one segment at a time and stop at the first match. Selectors containing
+    /// whole-flow aggregates such as `[size=max()]` must inspect every segment first.
+    pub fn find(&self, selector: &Selector) -> Result<Option<FlowMatch>, Error> {
+        self.find_with_overlap(selector, Overlap::Center)
+    }
+
+    /// Return the first matching element across the flow using the given [`Overlap`] mode.
+    pub fn find_with_overlap(
+        &self,
+        selector: &Selector,
+        overlap: Overlap,
+    ) -> Result<Option<FlowMatch>, Error> {
+        if self.segments.is_empty() {
+            return Ok(None);
+        }
+        for branch in &selector.branches {
+            if !branch_needs_full_flow(branch) {
+                let single = Selector {
+                    raw: selector.raw.clone(),
+                    branches: vec![branch.clone()],
+                };
+                for (seg_idx, seg) in self.segments.iter().enumerate() {
+                    let part = seg.resolve()?;
+                    let hits = part
+                        .region
+                        .select_indices(&part.page.elements, &single, overlap)?;
+                    if let Some(&elem_idx) = hits.first() {
+                        return Ok(Some(FlowMatch {
+                            page: part.page,
+                            page_index: part.page_index,
+                            index: elem_idx,
+                            flow: self.clone(),
+                            segment_index: seg_idx,
+                            scope_overlap: overlap,
+                        }));
+                    }
+                }
+            } else {
+                let hits = self.eval_branch_full_flow(branch, overlap)?;
+                if let Some(&(seg_idx, elem_idx)) = hits.first() {
+                    let part = self.segments[seg_idx].resolve()?;
+                    return Ok(Some(FlowMatch {
+                        page: part.page,
+                        page_index: part.page_index,
+                        index: elem_idx,
+                        flow: self.clone(),
+                        segment_index: seg_idx,
+                        scope_overlap: overlap,
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Return all matching elements across the flow in reading order using [`Overlap::Center`].
+    pub fn find_all(&self, selector: &Selector) -> Result<Vec<FlowMatch>, Error> {
+        self.find_all_with_overlap(selector, Overlap::Center)
+    }
+
+    /// Return all matching elements across the flow in reading order using the given [`Overlap`].
+    pub fn find_all_with_overlap(
+        &self,
+        selector: &Selector,
+        overlap: Overlap,
+    ) -> Result<Vec<FlowMatch>, Error> {
+        if self.segments.is_empty() {
+            return Ok(Vec::new());
+        }
+        if selector.branches.len() == 1 && !branch_needs_full_flow(&selector.branches[0]) {
+            let mut out = Vec::new();
+            for (seg_idx, seg) in self.segments.iter().enumerate() {
+                let part = seg.resolve()?;
+                let hits = part
+                    .region
+                    .select_indices(&part.page.elements, selector, overlap)?;
+                for elem_idx in hits {
+                    out.push(FlowMatch {
+                        page: Arc::clone(&part.page),
+                        page_index: part.page_index,
+                        index: elem_idx,
+                        flow: self.clone(),
+                        segment_index: seg_idx,
+                        scope_overlap: overlap,
+                    });
+                }
+            }
+            return Ok(out);
+        }
+
+        let mut ordered: Vec<(usize, usize)> = Vec::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        for branch in &selector.branches {
+            let branch_hits = if !branch_needs_full_flow(branch) {
+                let single = Selector {
+                    raw: selector.raw.clone(),
+                    branches: vec![branch.clone()],
+                };
+                let mut bh = Vec::new();
+                for (seg_idx, seg) in self.segments.iter().enumerate() {
+                    let part = seg.resolve()?;
+                    for elem_idx in part
+                        .region
+                        .select_indices(&part.page.elements, &single, overlap)?
+                    {
+                        bh.push((seg_idx, elem_idx));
+                    }
+                }
+                bh
+            } else {
+                self.eval_branch_full_flow(branch, overlap)?
+            };
+            for pair in branch_hits {
+                if seen.insert(pair) {
+                    ordered.push(pair);
+                }
+            }
+        }
+
+        let mut page_cache: HashMap<usize, FlowPart> = HashMap::new();
+        let mut out = Vec::with_capacity(ordered.len());
+        for (seg_idx, elem_idx) in ordered {
+            let part = match page_cache.entry(seg_idx) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(self.segments[seg_idx].resolve()?)
+                }
+            };
+            out.push(FlowMatch {
+                page: Arc::clone(&part.page),
+                page_index: part.page_index,
+                index: elem_idx,
+                flow: self.clone(),
+                segment_index: seg_idx,
+                scope_overlap: overlap,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Stack all segments vertically into a single virtual [`StackedPage`].
+    pub fn stack(&self) -> Result<StackedPage, Error> {
+        StackedPage::from_parts(self.parts()?)
+    }
+
+    /// Map a bounding box in stacked-page coordinates back to its physical `(page, region)` parts.
+    pub fn locate(&self, bbox: BBox) -> Result<Vec<FlowPart>, Error> {
+        let parts = self.parts()?;
+        Ok(locate_in_parts(&parts, bbox))
+    }
+
+    fn resolve_segment(&self, index: usize) -> Result<FlowPart, Error> {
+        self.segments
+            .get(index)
+            .ok_or_else(|| Error::IndexOutOfRange(format!("segment index {index} out of range")))?
+            .resolve()
+    }
+
+    fn eval_branch_full_flow(
+        &self,
+        branch: &Branch,
+        overlap: Overlap,
+    ) -> Result<Vec<(usize, usize)>, Error> {
+        // Materialize lightweight per-segment element snapshots (dropping heavy pageful::Page
+        // handles immediately after reading elements so peak memory stays bounded).
+        let mut seg_data: Vec<SegEvalData> = Vec::with_capacity(self.segments.len());
+        for seg in &self.segments {
+            let part = seg.resolve()?;
+            let scope = part.region.member_indices(&part.page.elements, overlap);
+            let ref_h = shared_ref_text_height(&part.page.elements);
+            seg_data.push(SegEvalData {
+                elements: part.page.elements.clone(),
+                scope,
+                ref_text_height: ref_h,
+            });
+        }
+        let scored = eval_flow_steps(&branch.steps, &seg_data, None)?;
+        Ok(scored.into_iter().map(|(s, i, _)| (s, i)).collect())
+    }
+}
+
+struct SegEvalData {
+    elements: Vec<Element>,
+    scope: Vec<usize>,
+    ref_text_height: f64,
+}
+
+fn compound_needs_full_flow(compound: &Compound) -> bool {
+    for clause in &compound.clauses {
+        match clause {
+            Clause::Attr(attr) => {
+                if matches!(attr.value, Some(AttrValue::Aggregate(_))) {
+                    return true;
+                }
+            }
+            Clause::Pseudo(p) => match p {
+                Pseudo::Ocr { .. }
+                | Pseudo::First
+                | Pseudo::Last
+                | Pseudo::Nth(_)
+                | Pseudo::Slice { .. }
+                | Pseudo::Limit(_) => return true,
+                Pseudo::Not(sub) if sub.branches.iter().any(branch_needs_full_flow) => {
+                    return true;
+                }
+                _ => {}
+            },
+        }
+    }
+    false
+}
+
+fn branch_needs_full_flow(branch: &Branch) -> bool {
+    branch.steps.iter().any(compound_needs_full_flow)
+}
+
+fn eval_flow_steps(
+    steps: &[Compound],
+    segs: &[SegEvalData],
+    scopes_override: Option<&[Vec<usize>]>,
+) -> Result<Vec<(usize, usize, Option<f64>)>, Error> {
+    if steps.is_empty() {
+        return Ok(Vec::new());
+    }
+    if steps.len() == 1 {
+        return eval_flow_compound(&steps[0], segs, scopes_override, None);
+    }
+
+    let containers = eval_flow_compound(&steps[0], segs, scopes_override, None)?;
+    if containers.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let terminal_is_ocr = steps.last().map(has_ocr_pseudo).unwrap_or(false);
+    let terminal_reorders = steps.last().map(has_reordering_slice).unwrap_or(false);
+
+    // Group containers by segment and build each segment's child scope inside its containers.
+    let mut best_scores: HashMap<(usize, usize), Option<f64>> = HashMap::new();
+    let mut ordered: Vec<(usize, usize)> = Vec::new();
+
+    if !steps[1..].iter().any(compound_needs_full_flow) {
+        // Purely segment-local tail steps: evaluate per container inside its segment.
+        for (seg_idx, c_idx, _) in containers {
+            let seg = &segs[seg_idx];
+            let seg_scope = scopes_override
+                .map(|s| s[seg_idx].as_slice())
+                .unwrap_or(seg.scope.as_slice());
+            let c_box = seg.elements[c_idx].bbox;
+            let child_scope: Vec<usize> = seg_scope
+                .iter()
+                .copied()
+                .filter(|&idx| idx != c_idx && c_box.contains_center(seg.elements[idx].bbox))
+                .collect();
+            if child_scope.is_empty() {
+                continue;
+            }
+            let sub_branch = Branch {
+                steps: steps[1..].to_vec(),
+            };
+            let sub_hits = eval_branch(&sub_branch, &seg.elements, &child_scope, &[c_idx])?;
+            for hit in sub_hits {
+                let key = (seg_idx, hit);
+                if best_scores.insert(key, None).is_none() {
+                    ordered.push(key);
+                }
+            }
+        }
+        if !terminal_reorders {
+            ordered.sort_unstable();
+        }
+        return Ok(ordered.into_iter().map(|(s, i)| (s, i, None)).collect());
+    }
+
+    // Tail step has flow-wide clauses (e.g. `rect > text:bold:first` or `rect > text[size=max()]`):
+    // collect all elements contained inside at least one matched container per segment, then evaluate
+    // the remaining steps globally across those child scopes.
+    let mut child_scopes: Vec<Vec<usize>> = vec![Vec::new(); segs.len()];
+    let mut per_seg_containers: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (seg_idx, c_idx, _) in containers {
+        per_seg_containers.entry(seg_idx).or_default().push(c_idx);
+    }
+    for (seg_idx, c_list) in per_seg_containers {
+        let seg = &segs[seg_idx];
+        let seg_scope = scopes_override
+            .map(|s| s[seg_idx].as_slice())
+            .unwrap_or(seg.scope.as_slice());
+        for &idx in seg_scope {
+            let b = seg.elements[idx].bbox;
+            if c_list
+                .iter()
+                .any(|&c_idx| c_idx != idx && seg.elements[c_idx].bbox.contains_center(b))
+            {
+                child_scopes[seg_idx].push(idx);
+            }
+        }
+    }
+    let res = eval_flow_steps(&steps[1..], segs, Some(&child_scopes))?;
+    if terminal_is_ocr || terminal_reorders {
+        Ok(res)
+    } else {
+        for (s, i, sc) in res {
+            let key = (s, i);
+            if best_scores.insert(key, sc).is_none() {
+                ordered.push(key);
+            }
+        }
+        ordered.sort_unstable();
+        Ok(ordered.into_iter().map(|(s, i)| (s, i, None)).collect())
+    }
+}
+
+fn eval_flow_compound(
+    compound: &Compound,
+    segs: &[SegEvalData],
+    scopes_override: Option<&[Vec<usize>]>,
+    pool_override: Option<&[(usize, usize)]>,
+) -> Result<Vec<(usize, usize, Option<f64>)>, Error> {
+    let mut scored: Vec<(usize, usize, Option<f64>)> = match pool_override {
+        Some(p) => p.iter().map(|&(s, i)| (s, i, None)).collect(),
+        None => {
+            let mut init = Vec::new();
+            for (seg_idx, seg) in segs.iter().enumerate() {
+                let scope = scopes_override
+                    .map(|s| s[seg_idx].as_slice())
+                    .unwrap_or(seg.scope.as_slice());
+                for &elem_idx in scope {
+                    if seg.elements[elem_idx]
+                        .kind
+                        .matches_selector_type(&compound.element_type)
+                    {
+                        init.push((seg_idx, elem_idx, None));
+                    }
+                }
+            }
+            init
+        }
+    };
+
+    if scored.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    for clause in &compound.clauses {
+        if scored.is_empty() {
+            break;
+        }
+        match clause {
+            Clause::Attr(attr) => {
+                let agg_val = if let Some(AttrValue::Aggregate(expr)) = &attr.value {
+                    let refs: Vec<&Element> = scored
+                        .iter()
+                        .map(|&(s, i, _)| &segs[s].elements[i])
+                        .collect();
+                    compute_aggregate_refs(&attr.name, expr, &refs)?
+                } else {
+                    None
+                };
+                let is_coord_approx =
+                    matches!(attr.op, AttrOp::Approx) && is_origin_coord_field(&attr.name);
+                let mut next = Vec::with_capacity(scored.len());
+                for (s, i, sc) in scored {
+                    let tol = is_coord_approx.then(|| 0.5 * segs[s].ref_text_height);
+                    if match_attribute(&segs[s].elements[i], attr, agg_val.as_ref(), tol)? {
+                        next.push((s, i, sc));
+                    }
+                }
+                scored = next;
+            }
+            Clause::Pseudo(pseudo) => match pseudo {
+                Pseudo::Contains {
+                    text,
+                    case_insensitive,
+                } => {
+                    let needle_lc = case_insensitive.then(|| text.to_lowercase());
+                    scored.retain(|&(s, i, _)| {
+                        let txt = segs[s].elements[i].text.as_deref().unwrap_or("");
+                        match &needle_lc {
+                            Some(n) => txt.to_lowercase().contains(n.as_str()),
+                            None => txt.contains(text.as_str()),
+                        }
+                    });
+                }
+                Pseudo::StartsWith {
+                    text,
+                    case_insensitive,
+                } => {
+                    let needle_lc = case_insensitive.then(|| text.to_lowercase());
+                    scored.retain(|&(s, i, _)| {
+                        let txt = segs[s].elements[i].text.as_deref().unwrap_or("");
+                        match &needle_lc {
+                            Some(n) => txt.to_lowercase().starts_with(n.as_str()),
+                            None => txt.starts_with(text.as_str()),
+                        }
+                    });
+                }
+                Pseudo::EndsWith {
+                    text,
+                    case_insensitive,
+                } => {
+                    let needle_lc = case_insensitive.then(|| text.to_lowercase());
+                    scored.retain(|&(s, i, _)| {
+                        let txt = segs[s].elements[i].text.as_deref().unwrap_or("");
+                        match &needle_lc {
+                            Some(n) => txt.to_lowercase().ends_with(n.as_str()),
+                            None => txt.ends_with(text.as_str()),
+                        }
+                    });
+                }
+                Pseudo::Regex {
+                    pattern,
+                    case_insensitive,
+                    compiled,
+                } => {
+                    let fallback = if compiled.is_none() {
+                        Some(compile_regex(pattern, !case_insensitive)?)
+                    } else {
+                        None
+                    };
+                    let re = compiled
+                        .as_ref()
+                        .map(|c| c.0.as_ref())
+                        .or(fallback.as_ref())
+                        .unwrap();
+                    scored.retain(|&(s, i, _)| {
+                        let txt = segs[s].elements[i].text.as_deref().unwrap_or("");
+                        re.is_match(txt)
+                    });
+                }
+                Pseudo::Empty => {
+                    scored.retain(|&(s, i, _)| {
+                        let seg = &segs[s];
+                        let el = &seg.elements[i];
+                        let text_empty = el
+                            .text
+                            .as_deref()
+                            .map(|t| t.trim().is_empty())
+                            .unwrap_or(true);
+                        if !text_empty {
+                            return false;
+                        }
+                        if el.kind == Kind::Text {
+                            return true;
+                        }
+                        let scope = scopes_override
+                            .map(|sc| sc[s].as_slice())
+                            .unwrap_or(seg.scope.as_slice());
+                        !scope
+                            .iter()
+                            .any(|&other| other != i && el.bbox.contains_center(seg.elements[other].bbox))
+                    });
+                }
+                Pseudo::BoolFlag { field } => {
+                    scored.retain(|&(s, i, _)| {
+                        resolve_bool_field(&segs[s].elements[i], field) == Some(true)
+                    });
+                }
+                Pseudo::Not(sub) => {
+                    let current_pool: Vec<(usize, usize)> =
+                        scored.iter().map(|&(s, i, _)| (s, i)).collect();
+                    let mut excluded: HashSet<(usize, usize)> = HashSet::new();
+                    for sub_branch in &sub.branches {
+                        if sub_branch.steps.len() == 1 && sub_branch.steps[0].element_type == "*" {
+                            for (s, i, _) in eval_flow_compound(
+                                &sub_branch.steps[0],
+                                segs,
+                                scopes_override,
+                                Some(&current_pool),
+                            )? {
+                                excluded.insert((s, i));
+                            }
+                        } else {
+                            for (s, i, _) in
+                                eval_flow_steps(&sub_branch.steps, segs, scopes_override)?
+                            {
+                                excluded.insert((s, i));
+                            }
+                        }
+                    }
+                    scored.retain(|&(s, i, _)| !excluded.contains(&(s, i)));
+                }
+                Pseudo::Has(sub) => {
+                    let mut next = Vec::with_capacity(scored.len());
+                    for (s, i, sc) in scored {
+                        let seg = &segs[s];
+                        let scope = scopes_override
+                            .map(|ov| ov[s].as_slice())
+                            .unwrap_or(seg.scope.as_slice());
+                        let c_box = seg.elements[i].bbox;
+                        let child_scope: Vec<usize> = scope
+                            .iter()
+                            .copied()
+                            .filter(|&other| {
+                                other != i && c_box.contains_center(seg.elements[other].bbox)
+                            })
+                            .collect();
+                        if child_scope.is_empty() {
+                            continue;
+                        }
+                        let mut found_any = false;
+                        for sub_branch in &sub.branches {
+                            if !eval_branch(sub_branch, &seg.elements, &child_scope, &[i])?
+                                .is_empty()
+                            {
+                                found_any = true;
+                                break;
+                            }
+                        }
+                        if found_any {
+                            next.push((s, i, sc));
+                        }
+                    }
+                    scored = next;
+                }
+                Pseudo::Above(sub)
+                | Pseudo::Below(sub)
+                | Pseudo::LeftOf(sub)
+                | Pseudo::RightOf(sub) => {
+                    let mut ref_cache: HashMap<usize, Option<usize>> = HashMap::new();
+                    let mut next = Vec::with_capacity(scored.len());
+                    for (s, i, sc) in scored {
+                        let ref_opt = match ref_cache.get(&s) {
+                            Some(&cached) => cached,
+                            None => {
+                                let seg = &segs[s];
+                                let scope = scopes_override
+                                    .map(|ov| ov[s].as_slice())
+                                    .unwrap_or(seg.scope.as_slice());
+                                let refs =
+                                    select_indices_in_scope_unchecked(sub, &seg.elements, scope)?;
+                                let first = refs.first().copied();
+                                ref_cache.insert(s, first);
+                                first
+                            }
+                        };
+                        let Some(ref_idx) = ref_opt else {
+                            continue;
+                        };
+                        if i == ref_idx {
+                            continue;
+                        }
+                        let b = segs[s].elements[i].bbox;
+                        let rbox = segs[s].elements[ref_idx].bbox;
+                        let ok = match pseudo {
+                            Pseudo::Above(_) => b.bottom <= rbox.top,
+                            Pseudo::Below(_) => b.top >= rbox.bottom,
+                            Pseudo::LeftOf(_) => b.x1 <= rbox.x0,
+                            Pseudo::RightOf(_) => b.x0 >= rbox.x1,
+                            _ => unreachable!(),
+                        };
+                        if ok {
+                            next.push((s, i, sc));
+                        }
+                    }
+                    scored = next;
+                }
+                Pseudo::Near { target, distance } => {
+                    let mut ref_cache: HashMap<usize, Option<usize>> = HashMap::new();
+                    let max_d = *distance;
+                    let mut next = Vec::with_capacity(scored.len());
+                    for (s, i, sc) in scored {
+                        let ref_opt = match ref_cache.get(&s) {
+                            Some(&cached) => cached,
+                            None => {
+                                let seg = &segs[s];
+                                let scope = scopes_override
+                                    .map(|ov| ov[s].as_slice())
+                                    .unwrap_or(seg.scope.as_slice());
+                                let refs = select_indices_in_scope_unchecked(
+                                    target,
+                                    &seg.elements,
+                                    scope,
+                                )?;
+                                let first = refs.first().copied();
+                                ref_cache.insert(s, first);
+                                first
+                            }
+                        };
+                        let Some(ref_idx) = ref_opt else {
+                            continue;
+                        };
+                        let (rcx, rcy) = segs[s].elements[ref_idx].bbox.center();
+                        let (cx, cy) = segs[s].elements[i].bbox.center();
+                        if (cx - rcx).hypot(cy - rcy) <= max_d {
+                            next.push((s, i, sc));
+                        }
+                    }
+                    scored = next;
+                }
+                Pseudo::Overlaps(sub) | Pseudo::Within(sub) | Pseudo::Encloses(sub) => {
+                    let mut targets_cache: HashMap<usize, Vec<usize>> = HashMap::new();
+                    let mut next = Vec::with_capacity(scored.len());
+                    for (s, i, sc) in scored {
+                        let targets = match targets_cache.entry(s) {
+                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::hash_map::Entry::Vacant(v) => {
+                                let seg = &segs[s];
+                                let scope = scopes_override
+                                    .map(|ov| ov[s].as_slice())
+                                    .unwrap_or(seg.scope.as_slice());
+                                v.insert(select_indices_in_scope_unchecked(
+                                    sub,
+                                    &seg.elements,
+                                    scope,
+                                )?)
+                            }
+                        };
+                        if targets.is_empty() {
+                            continue;
+                        }
+                        let b = segs[s].elements[i].bbox;
+                        let ok = targets.iter().any(|&t| {
+                            if t == i {
+                                return false;
+                            }
+                            let tb = segs[s].elements[t].bbox;
+                            match pseudo {
+                                Pseudo::Overlaps(_) => b.overlaps_partial(tb),
+                                Pseudo::Within(_) => tb.contains_full(b),
+                                Pseudo::Encloses(_) => b.contains_full(tb),
+                                _ => unreachable!(),
+                            }
+                        });
+                        if ok {
+                            next.push((s, i, sc));
+                        }
+                    }
+                    scored = next;
+                }
+                Pseudo::Ocr { query, threshold } => {
+                    if query.trim().is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    let mut next: Vec<(usize, usize, Option<f64>)> = Vec::new();
+                    for (s, i, _) in scored {
+                        let Some(raw_txt) = segs[s].elements[i].text.as_deref() else {
+                            continue;
+                        };
+                        if raw_txt.trim().is_empty() {
+                            continue;
+                        }
+                        let score = ocr_score(query, raw_txt);
+                        if score >= *threshold {
+                            next.push((s, i, Some(score)));
+                        }
+                    }
+                    next.sort_by(|a, b| {
+                        b.2.unwrap_or(0.0)
+                            .total_cmp(&a.2.unwrap_or(0.0))
+                            .then_with(|| a.0.cmp(&b.0))
+                            .then_with(|| a.1.cmp(&b.1))
+                    });
+                    scored = next;
+                }
+                Pseudo::Innermost => {
+                    let mut by_seg: HashMap<usize, Vec<usize>> = HashMap::new();
+                    for &(s, i, _) in &scored {
+                        by_seg.entry(s).or_default().push(i);
+                    }
+                    scored.retain(|&(s, i, _)| {
+                        let b = segs[s].elements[i].bbox;
+                        !by_seg[&s].iter().any(|&other| {
+                            other != i && b.strictly_encloses(segs[s].elements[other].bbox)
+                        })
+                    });
+                }
+                Pseudo::Outermost => {
+                    let mut by_seg: HashMap<usize, Vec<usize>> = HashMap::new();
+                    for &(s, i, _) in &scored {
+                        by_seg.entry(s).or_default().push(i);
+                    }
+                    scored.retain(|&(s, i, _)| {
+                        let b = segs[s].elements[i].bbox;
+                        !by_seg[&s].iter().any(|&other| {
+                            other != i && segs[s].elements[other].bbox.strictly_encloses(b)
+                        })
+                    });
+                }
+                Pseudo::First => {
+                    scored.truncate(1);
+                }
+                Pseudo::Last => {
+                    if let Some(last) = scored.last().copied() {
+                        scored = vec![last];
+                    }
+                }
+                Pseudo::Nth(n_arg) => {
+                    let n = scored.len() as isize;
+                    let norm = if *n_arg < 0 { n + *n_arg } else { *n_arg };
+                    if norm >= 0 && (norm as usize) < scored.len() {
+                        scored = vec![scored[norm as usize]];
+                    } else {
+                        scored.clear();
+                    }
+                }
+                Pseudo::Slice { start, stop, step } => {
+                    scored = apply_python_slice(&scored, *start, *stop, *step);
+                }
+                Pseudo::Limit(lim) => {
+                    scored.truncate(*lim);
+                }
+            },
+        }
+    }
+
+    Ok(scored)
+}
+
+/// A matched element returned by [`Flow::find`] / [`Flow::find_all`], bound to its physical
+/// [`Page`] and carrying a private link to its originating [`Flow`] so `.below()` / `.above()`
+/// cross segment boundaries seamlessly.
+#[derive(Clone, Debug)]
+pub struct FlowMatch {
+    page: Arc<Page>,
+    page_index: Option<usize>,
+    index: usize,
+    flow: Flow,
+    segment_index: usize,
+    scope_overlap: Overlap,
+}
+
+impl FlowMatch {
+    pub fn page(&self) -> &Arc<Page> {
+        &self.page
+    }
+
+    pub fn page_index(&self) -> Option<usize> {
+        self.page_index
+    }
+
+    pub fn segment_index(&self) -> usize {
+        self.segment_index
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn element(&self) -> &Element {
+        &self.page.elements[self.index]
+    }
+
+    pub fn bbox(&self) -> BBox {
+        self.page.elements[self.index].bbox
+    }
+
+    /// Render this match's bounding box at *dpi* pixels per inch (requires a PDF-backed page).
+    #[cfg(feature = "pdf")]
+    pub fn render(&self, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        self.page.render_element(self.index, dpi)
+    }
+
+    /// Build a cross-segment [`Flow`] below this match, walking forward across segments until
+    /// `opts.until` matches or `opts.size` is exhausted.
+    pub fn below(&self, opts: &RegionOptions) -> Result<Flow, Error> {
+        self.vertical_flow(Direction::Below, opts)
+    }
+
+    /// Build a cross-segment [`Flow`] above this match, walking backward across segments until
+    /// `opts.until` matches or `opts.size` is exhausted (parts returned in reading order).
+    pub fn above(&self, opts: &RegionOptions) -> Result<Flow, Error> {
+        self.vertical_flow(Direction::Above, opts)
+    }
+
+    /// Build a single-segment [`Region`] to the left of this match inside its segment.
+    pub fn left(&self, opts: &RegionOptions) -> Result<Region, Error> {
+        self.horizontal_region(Direction::Left, opts)
+    }
+
+    /// Build a single-segment [`Region`] to the right of this match inside its segment.
+    pub fn right(&self, opts: &RegionOptions) -> Result<Region, Error> {
+        self.horizontal_region(Direction::Right, opts)
+    }
+
+    fn horizontal_region(&self, dir: Direction, opts: &RegionOptions) -> Result<Region, Error> {
+        let seg_k = self.flow.resolve_segment(self.segment_index)?;
+        seg_k
+            .region
+            .direction_from_index_with_overlap(
+                &self.page.elements,
+                dir,
+                self.index,
+                opts,
+                self.scope_overlap,
+            )?
+            .ok_or_else(|| {
+                Error::InvalidArgument(format!("matched element {} has an invalid bbox", self.index))
+            })
+    }
+
+    fn vertical_flow(&self, dir: Direction, opts: &RegionOptions) -> Result<Flow, Error> {
+        if !opts.offset.is_finite() {
+            return Err(Error::InvalidArgument(format!(
+                "offset must be finite, got {}",
+                opts.offset
+            )));
+        }
+        if let Some(sz) = opts.size {
+            if !sz.is_finite() || sz < 0.0 {
+                return Err(Error::InvalidArgument(format!(
+                    "size must be finite and non-negative, got {sz}"
+                )));
+            }
+        }
+        let cross = opts.cross_size.unwrap_or(CrossSize::Full);
+        let seg_k = self.flow.resolve_segment(self.segment_index)?;
+        let first_region = seg_k
+            .region
+            .direction_from_index_with_overlap(
+                &self.page.elements,
+                dir,
+                self.index,
+                opts,
+                self.scope_overlap,
+            )?
+            .ok_or_else(|| {
+                Error::InvalidArgument(format!("matched element {} has an invalid bbox", self.index))
+            })?;
+
+        let mut parts: Vec<FlowPart> = vec![FlowPart {
+            page: Arc::clone(&self.page),
+            region: first_region.clone(),
+            page_index: self.page_index,
+        }];
+
+        // Stopped at `until` endpoint inside the starting segment
+        if first_region.endpoint_idx.is_some() {
+            return Ok(Flow::from_parts(parts));
+        }
+
+        let hit_box = self.bbox();
+        let mut remaining_size: Option<f64> = if let Some(sz) = opts.size {
+            let consumed = match dir {
+                Direction::Below => {
+                    let start_y = (if opts.include_source {
+                        hit_box.top
+                    } else {
+                        hit_box.bottom
+                    }) + opts.offset;
+                    (seg_k.region.bbox.bottom - start_y.max(seg_k.region.bbox.top)).max(0.0)
+                }
+                Direction::Above => {
+                    let start_y = (if opts.include_source {
+                        hit_box.bottom
+                    } else {
+                        hit_box.top
+                    }) - opts.offset;
+                    (start_y.min(seg_k.region.bbox.bottom) - seg_k.region.bbox.top).max(0.0)
+                }
+                _ => unreachable!(),
+            };
+            if sz <= consumed {
+                return Ok(Flow::from_parts(parts));
+            }
+            Some(sz - consumed)
+        } else {
+            None
+        };
+
+        let rel_x0 = (hit_box.x0 - seg_k.region.bbox.x0).max(0.0);
+        let rel_x1 = (hit_box.x1 - seg_k.region.bbox.x0).max(rel_x0);
+
+        let indices: Vec<usize> = match dir {
+            Direction::Below => ((self.segment_index + 1)..self.flow.segments.len()).collect(),
+            Direction::Above => (0..self.segment_index).rev().collect(),
+            _ => unreachable!(),
+        };
+
+        for j in indices {
+            if let Some(rem) = remaining_size {
+                if rem <= 0.0 {
+                    break;
+                }
+            }
+            let seg_j = self.flow.resolve_segment(j)?;
+            let sb = seg_j.region.bbox;
+            let (cx0, cx1, x0_inc, x1_inc) = match cross {
+                CrossSize::Full => (sb.x0, sb.x1, seg_j.region.edges.x0_inc, seg_j.region.edges.x1_inc),
+                CrossSize::Element => {
+                    let nx0 = (sb.x0 + rel_x0).min(sb.x1);
+                    let nx1 = (sb.x0 + rel_x1).min(sb.x1).max(nx0);
+                    (nx0, nx1, true, true)
+                }
+            };
+
+            let seg_h = sb.height().max(0.0);
+            let (cand_y0, cand_y1, hits_size_cap) = match (dir, remaining_size) {
+                (Direction::Below, Some(rem)) if rem < seg_h => (sb.top, sb.top + rem, true),
+                (Direction::Above, Some(rem)) if rem < seg_h => (sb.bottom - rem, sb.bottom, true),
+                _ => (sb.top, sb.bottom, false),
+            };
+
+            let cand_region = Region::from_bbox_with_edges(
+                BBox::new(cx0, cand_y0, cx1, cand_y1)?,
+                EdgeInclusivity {
+                    x0_inc,
+                    x1_inc,
+                    y0_inc: seg_j.region.edges.y0_inc,
+                    y1_inc: seg_j.region.edges.y1_inc,
+                },
+            );
+
+            let mut stopped_at_until = false;
+            let mut final_region = cand_region.clone();
+
+            if let Some(until_sel) = &opts.until {
+                // Evaluate `until` within the candidate continuation box.
+                let hits = cand_region.select_indices(
+                    &seg_j.page.elements,
+                    until_sel,
+                    self.scope_overlap,
+                )?;
+                let best_endpoint = match dir {
+                    Direction::Below => hits.into_iter().min_by(|&a, &b| {
+                        seg_j.page.elements[a]
+                            .bbox
+                            .top
+                            .total_cmp(&seg_j.page.elements[b].bbox.top)
+                            .then_with(|| a.cmp(&b))
+                    }),
+                    Direction::Above => hits.into_iter().max_by(|&a, &b| {
+                        seg_j.page.elements[a]
+                            .bbox
+                            .bottom
+                            .total_cmp(&seg_j.page.elements[b].bbox.bottom)
+                            .then_with(|| b.cmp(&a))
+                    }),
+                    _ => unreachable!(),
+                };
+                if let Some(end_idx) = best_endpoint {
+                    stopped_at_until = true;
+                    let eb = seg_j.page.elements[end_idx].bbox;
+                    let (ry0, ry1, y0_inc, y1_inc) = match dir {
+                        Direction::Below => {
+                            let y1 = if opts.include_endpoint {
+                                eb.bottom.min(cand_y1)
+                            } else {
+                                eb.top.min(cand_y1)
+                            };
+                            (sb.top, y1.max(sb.top), seg_j.region.edges.y0_inc, opts.include_endpoint)
+                        }
+                        Direction::Above => {
+                            let y0 = if opts.include_endpoint {
+                                eb.top.max(cand_y0)
+                            } else {
+                                eb.bottom.max(cand_y0)
+                            };
+                            (y0.min(sb.bottom), sb.bottom, opts.include_endpoint, seg_j.region.edges.y1_inc)
+                        }
+                        _ => unreachable!(),
+                    };
+                    let mut r = Region::from_bbox_with_edges(
+                        BBox::new(cx0, ry0, cx1, ry1)?,
+                        EdgeInclusivity {
+                            x0_inc,
+                            x1_inc,
+                            y0_inc,
+                            y1_inc,
+                        },
+                    );
+                    r.endpoint_idx = Some(end_idx);
+                    final_region = r;
+                }
+            }
+
+            parts.push(FlowPart {
+                page: seg_j.page,
+                region: final_region,
+                page_index: seg_j.page_index,
+            });
+
+            if stopped_at_until || hits_size_cap {
+                break;
+            }
+            if let Some(rem) = remaining_size.as_mut() {
+                *rem = (*rem - seg_h).max(0.0);
+            }
+        }
+
+        if matches!(dir, Direction::Above) {
+            parts.reverse();
+        }
+        Ok(Flow::from_parts(parts))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct StackedSlot {
+    part: FlowPart,
+    cum_y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Virtual page created by stacking all segments of a [`Flow`] vertically in reading order.
+///
+/// Duck-types a single [`Page`] for downstream table extraction (`madder`) and style detection
+/// (`inkcue`) while [`StackedPage::locate`] maps any stacked box back to its physical page(s).
+#[derive(Clone, Debug)]
+pub struct StackedPage {
+    pub page: Page,
+    slots: Vec<StackedSlot>,
+    #[cfg(feature = "pdf")]
+    pdf_parts: Option<StackedPdfParts>,
+}
+
+#[cfg(feature = "pdf")]
+#[derive(Clone, Debug)]
+struct StackedPdfParts {
+    chars: Vec<pageful::Char>,
+    page_chars: Vec<usize>,
+    words: Vec<pageful::Word>,
+    lines: Vec<pageful::Line>,
+    rects: Vec<pageful::Rect>,
+    pictures: Vec<pageful::Picture>,
+    links: Vec<pageful::Link>,
+}
+
+fn clip_bbox(b: BBox, seg: BBox) -> Option<BBox> {
+    let x0 = b.x0.max(seg.x0);
+    let x1 = b.x1.min(seg.x1);
+    let top = b.top.max(seg.top);
+    let bottom = b.bottom.min(seg.bottom);
+    if x1 < x0 || bottom < top {
+        return None;
+    }
+    BBox::new(x0, top, x1, bottom).ok()
+}
+
+fn translate_bbox(b: BBox, dx: f64, dy: f64) -> Result<BBox, Error> {
+    BBox::new(b.x0 + dx, b.top + dy, b.x1 + dx, b.bottom + dy)
+}
+
+fn locate_in_slot(
+    part: &FlowPart,
+    slot_top: f64,
+    seg_w: f64,
+    seg_h: f64,
+    bbox: BBox,
+) -> Option<FlowPart> {
+    let seg = part.region.bbox;
+    let slot_bottom = slot_top + seg_h;
+
+    let ix0 = bbox.x0.max(0.0);
+    let ix1 = bbox.x1.min(seg_w);
+    let iy0 = bbox.top.max(slot_top);
+    let iy1 = bbox.bottom.min(slot_bottom);
+
+    let y_overlaps = if bbox.bottom > bbox.top {
+        iy1 > iy0
+    } else {
+        iy0 <= iy1 && bbox.top >= slot_top && bbox.top <= slot_bottom
+    };
+    let x_overlaps = if bbox.x1 > bbox.x0 {
+        ix1 > ix0
+    } else {
+        ix0 <= ix1 && bbox.x0 >= 0.0 && bbox.x0 <= seg_w
+    };
+
+    if !(x_overlaps && y_overlaps) {
+        return None;
+    }
+    let phys = BBox::new(
+        seg.x0 + ix0,
+        seg.top + (iy0 - slot_top),
+        seg.x0 + ix1,
+        seg.top + (iy1 - slot_top),
+    )
+    .ok()?;
+    Some(FlowPart {
+        page: Arc::clone(&part.page),
+        region: Region::from_bbox_with_edges(phys, EdgeInclusivity::CLOSED),
+        page_index: part.page_index,
+    })
+}
+
+fn locate_in_parts(parts: &[FlowPart], bbox: BBox) -> Vec<FlowPart> {
+    let mut out = Vec::new();
+    let mut cum_y = 0.0;
+    for part in parts {
+        let seg = part.region.bbox;
+        let seg_w = seg.width().max(0.0);
+        let seg_h = seg.height().max(0.0);
+        if let Some(hit) = locate_in_slot(part, cum_y, seg_w, seg_h, bbox) {
+            out.push(hit);
+        }
+        cum_y += seg_h;
+    }
+    out
+}
+
+impl StackedPage {
+    pub fn from_parts(parts: Vec<FlowPart>) -> Result<Self, Error> {
+        let mut slots = Vec::with_capacity(parts.len());
+        let mut elements = Vec::new();
+        let mut max_w = 0.0f64;
+        let mut cum_y = 0.0f64;
+
+        #[cfg(feature = "pdf")]
+        let all_have_pdf = !parts.is_empty() && parts.iter().all(|p| p.page.source_page().is_some());
+        #[cfg(feature = "pdf")]
+        let mut chars = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut page_chars = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut words = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut lines = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut rects = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut pictures = Vec::new();
+        #[cfg(feature = "pdf")]
+        let mut links = Vec::new();
+
+        for part in parts {
+            let seg = part.region.bbox;
+            let seg_w = seg.width().max(0.0);
+            let seg_h = seg.height().max(0.0);
+            let dx = -seg.x0;
+            let dy = cum_y - seg.top;
+
+            // Translate elements inside this segment (clipping lines and rects to segment bounds)
+            let members = part
+                .region
+                .member_indices(&part.page.elements, Overlap::Center);
+            let center_set: HashSet<usize> = members.iter().copied().collect();
+            for idx in members {
+                let mut el = part.page.elements[idx].clone();
+                let b = if matches!(el.kind, Kind::Line | Kind::Rect) {
+                    let Some(clipped) = clip_bbox(el.bbox, seg) else {
+                        continue;
+                    };
+                    clipped
+                } else {
+                    el.bbox
+                };
+                if let Ok(shifted) = translate_bbox(b, dx, dy) {
+                    el.bbox = shifted;
+                    elements.push(el);
+                }
+            }
+
+            // Also include any lines/rects that partially cross the segment even if center is outside
+            let partial_members = part
+                .region
+                .member_indices(&part.page.elements, Overlap::Partial);
+            for idx in partial_members {
+                if center_set.contains(&idx) {
+                    continue;
+                }
+                let el_ref = &part.page.elements[idx];
+                if !matches!(el_ref.kind, Kind::Line | Kind::Rect) {
+                    continue;
+                }
+                if let Some(clipped) = clip_bbox(el_ref.bbox, seg) {
+                    if let Ok(shifted) = translate_bbox(clipped, dx, dy) {
+                        let mut el = el_ref.clone();
+                        el.bbox = shifted;
+                        elements.push(el);
+                    }
+                }
+            }
+
+            #[cfg(feature = "pdf")]
+            if all_have_pdf {
+                if let Some(src) = part.page.source_page() {
+                    let char_offset = chars.len();
+                    let mut char_remap: HashMap<usize, usize> = HashMap::new();
+                    for (orig_ci, c) in src.chars.iter().enumerate() {
+                        let Ok(cb) = BBox::new(c.x0, c.top, c.x1, c.bottom) else {
+                            continue;
+                        };
+                        if !part.region.contains_bbox(cb, Overlap::Center) {
+                            continue;
+                        }
+                        let new_ci = chars.len();
+                        char_remap.insert(orig_ci, new_ci);
+                        chars.push(pageful::Char {
+                            x0: c.x0 + dx,
+                            top: c.top + dy,
+                            x1: c.x1 + dx,
+                            bottom: c.bottom + dy,
+                            text: c.text.clone(),
+                        });
+                    }
+                    for &orig_ci in &src.page_chars {
+                        if let Some(&new_ci) = char_remap.get(&orig_ci) {
+                            page_chars.push(new_ci);
+                        }
+                    }
+                    let _ = char_offset;
+                    for w in &src.words {
+                        let Ok(wb) = BBox::new(w.x0, w.top, w.x1, w.bottom) else {
+                            continue;
+                        };
+                        if !part.region.contains_bbox(wb, Overlap::Center) {
+                            continue;
+                        }
+                        let mut nw = w.clone();
+                        nw.x0 += dx;
+                        nw.top += dy;
+                        nw.x1 += dx;
+                        nw.bottom += dy;
+                        nw.chars = w
+                            .chars
+                            .iter()
+                            .filter_map(|ci| char_remap.get(ci).copied())
+                            .collect();
+                        words.push(nw);
+                    }
+                    for l in &src.lines {
+                        let Ok(lb) = BBox::new(l.x0, l.top, l.x1, l.bottom) else {
+                            continue;
+                        };
+                        if let Some(clipped) = clip_bbox(lb, seg) {
+                            let mut nl = l.clone();
+                            nl.x0 = clipped.x0 + dx;
+                            nl.top = clipped.top + dy;
+                            nl.x1 = clipped.x1 + dx;
+                            nl.bottom = clipped.bottom + dy;
+                            lines.push(nl);
+                        }
+                    }
+                    for r in &src.rects {
+                        let Ok(rb) = BBox::new(r.x0, r.top, r.x1, r.bottom) else {
+                            continue;
+                        };
+                        if let Some(clipped) = clip_bbox(rb, seg) {
+                            let mut nr = r.clone();
+                            nr.x0 = clipped.x0 + dx;
+                            nr.top = clipped.top + dy;
+                            nr.x1 = clipped.x1 + dx;
+                            nr.bottom = clipped.bottom + dy;
+                            rects.push(nr);
+                        }
+                    }
+                    for p in &src.pictures {
+                        let Ok(pb) = BBox::new(p.x0, p.top, p.x1, p.bottom) else {
+                            continue;
+                        };
+                        if let Some(clipped) = clip_bbox(pb, seg) {
+                            pictures.push(pageful::Picture {
+                                x0: clipped.x0 + dx,
+                                top: clipped.top + dy,
+                                x1: clipped.x1 + dx,
+                                bottom: clipped.bottom + dy,
+                            });
+                        }
+                    }
+                    for lk in &src.links {
+                        let Ok(lkb) = BBox::new(lk.x0, lk.top, lk.x1, lk.bottom) else {
+                            continue;
+                        };
+                        if let Some(clipped) = clip_bbox(lkb, seg) {
+                            links.push(pageful::Link {
+                                x0: clipped.x0 + dx,
+                                top: clipped.top + dy,
+                                x1: clipped.x1 + dx,
+                                bottom: clipped.bottom + dy,
+                                url: lk.url.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+
+            if seg_w > max_w {
+                max_w = seg_w;
+            }
+            slots.push(StackedSlot {
+                part,
+                cum_y,
+                width: seg_w,
+                height: seg_h,
+            });
+            cum_y += seg_h;
+        }
+
+        let page = Page::new(elements, Some(max_w), Some(cum_y))?;
+        Ok(Self {
+            page,
+            slots,
+            #[cfg(feature = "pdf")]
+            pdf_parts: all_have_pdf.then_some(StackedPdfParts {
+                chars,
+                page_chars,
+                words,
+                lines,
+                rects,
+                pictures,
+                links,
+            }),
+        })
+    }
+
+    pub fn width(&self) -> f64 {
+        self.page.width
+    }
+
+    pub fn height(&self) -> f64 {
+        self.page.height
+    }
+
+    pub fn bbox(&self) -> BBox {
+        BBox {
+            x0: 0.0,
+            top: 0.0,
+            x1: self.page.width,
+            bottom: self.page.height,
+        }
+    }
+
+    pub fn find(&self, selector: &Selector) -> Result<Option<Match<'_>>, Error> {
+        self.page.find(selector)
+    }
+
+    pub fn find_all(&self, selector: &Selector) -> Result<Vec<Match<'_>>, Error> {
+        self.page.find_all(selector)
+    }
+
+    /// Map a stacked-page bounding box back to its physical `(page, region)` parts.
+    pub fn locate(&self, bbox: BBox) -> Vec<FlowPart> {
+        self.slots
+            .iter()
+            .filter_map(|s| locate_in_slot(&s.part, s.cum_y, s.width, s.height, bbox))
+            .collect()
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn has_pdf(&self) -> bool {
+        self.pdf_parts.is_some()
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn chars(&self) -> Option<&[pageful::Char]> {
+        self.pdf_parts.as_ref().map(|p| p.chars.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn page_chars(&self) -> Option<&[usize]> {
+        self.pdf_parts.as_ref().map(|p| p.page_chars.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn words(&self) -> Option<&[pageful::Word]> {
+        self.pdf_parts.as_ref().map(|p| p.words.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn lines(&self) -> Option<&[pageful::Line]> {
+        self.pdf_parts.as_ref().map(|p| p.lines.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn rects(&self) -> Option<&[pageful::Rect]> {
+        self.pdf_parts.as_ref().map(|p| p.rects.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn pictures(&self) -> Option<&[pageful::Picture]> {
+        self.pdf_parts.as_ref().map(|p| p.pictures.as_slice())
+    }
+
+    #[cfg(feature = "pdf")]
+    pub fn links(&self) -> Option<&[pageful::Link]> {
+        self.pdf_parts.as_ref().map(|p| p.links.as_slice())
+    }
+
+    /// Render the full stacked page to RGBA pixels at *dpi* pixels per inch.
+    #[cfg(feature = "pdf")]
+    pub fn render(&self, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        self.render_area(self.bbox(), dpi)
+    }
+
+    /// Render only the segments overlapping *area* (in stacked coordinates) and composite them
+    /// onto a white RGBA canvas with sub-pixel y alignment (`y_px = round((cum_y - area.top) * scale)`).
+    #[cfg(feature = "pdf")]
+    pub fn render_area(&self, area: BBox, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        if !self.has_pdf() {
+            return Err(Error::Pdf("stacked page has no PDF source to render".into()));
+        }
+        if !dpi.is_finite() || dpi <= 0.0 {
+            return Err(Error::Pdf(format!("the page cannot be drawn at {dpi} dpi")));
+        }
+        let scale = f64::from(dpi) / 72.0;
+        let out_w = (area.width() * scale).round().max(1.0) as usize;
+        let out_h = (area.height() * scale).round().max(1.0) as usize;
+        let n_bytes = out_w
+            .checked_mul(out_h)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| Error::Pdf(format!("stacked render size overflows at {dpi} dpi")))?;
+        let mut canvas = Vec::new();
+        canvas
+            .try_reserve_exact(n_bytes)
+            .map_err(|_| Error::Pdf(format!("stacked render too large at {dpi} dpi")))?;
+        canvas.resize(n_bytes, 255u8);
+
+        for slot in &self.slots {
+            let slot_top = slot.cum_y;
+            let slot_bottom = slot.cum_y + slot.height;
+            let ix0 = area.x0.max(0.0);
+            let ix1 = area.x1.min(slot.width);
+            let iy0 = area.top.max(slot_top);
+            let iy1 = area.bottom.min(slot_bottom);
+            if ix1 <= ix0 || iy1 <= iy0 {
+                continue;
+            }
+            let seg = slot.part.region.bbox;
+            let phys = BBox::new(
+                seg.x0 + ix0,
+                seg.top + (iy0 - slot_top),
+                seg.x0 + ix1,
+                seg.top + (iy1 - slot_top),
+            )?;
+            let strip = slot.part.page.render_area(phys, dpi)?;
+            let dst_x0 = ((ix0 - area.x0) * scale).round().max(0.0) as usize;
+            let dst_y0 = ((iy0 - area.top) * scale).round().max(0.0) as usize;
+            let copy_w = strip.width.min(out_w.saturating_sub(dst_x0));
+            let copy_h = strip.height.min(out_h.saturating_sub(dst_y0));
+            for row in 0..copy_h {
+                let dst_row = (dst_y0 + row) * out_w + dst_x0;
+                match strip.format {
+                    pageful::PixelFormat::Rgba => {
+                        let s_off = row * strip.width * 4;
+                        let d_off = dst_row * 4;
+                        canvas[d_off..d_off + copy_w * 4]
+                            .copy_from_slice(&strip.data[s_off..s_off + copy_w * 4]);
+                    }
+                    pageful::PixelFormat::Rgb => {
+                        for col in 0..copy_w {
+                            let s_off = (row * strip.width + col) * 3;
+                            let d_off = (dst_row + col) * 4;
+                            canvas[d_off] = strip.data[s_off];
+                            canvas[d_off + 1] = strip.data[s_off + 1];
+                            canvas[d_off + 2] = strip.data[s_off + 2];
+                            canvas[d_off + 3] = 255;
+                        }
+                    }
+                    pageful::PixelFormat::Gray => {
+                        for col in 0..copy_w {
+                            let g = strip.data[row * strip.width + col];
+                            let d_off = (dst_row + col) * 4;
+                            canvas[d_off] = g;
+                            canvas[d_off + 1] = g;
+                            canvas[d_off + 2] = g;
+                            canvas[d_off + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(pageful::ImageBuf {
+            width: out_w,
+            height: out_h,
+            format: pageful::PixelFormat::Rgba,
+            data: canvas,
+        })
+    }
+}

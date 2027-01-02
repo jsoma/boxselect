@@ -7,14 +7,15 @@
 //!   plain string `kind` (`"text"`, `"word"`, `"table"`, etc.), CSS/RGB/CMYK/grey colors, and
 //!   `null` entries in `attrs`.
 
-use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use boxselect::{
     format_hex, infer_style_from_font as core_infer_style, ocr_score as core_ocr_score,
-    word_direction, BBox, CrossSize, Dir, Direction, Element, Error, OpenOptions, Overlap,
-    Page as CorePage, PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions,
-    Selector,
+    word_direction, BBox, CrossSize, Dir, Direction, Element, Error, Flow as CoreFlow,
+    FlowMatch as CoreFlowMatch, FlowPart as CoreFlowPart, OpenOptions, Overlap, Page as CorePage,
+    PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions, Selector,
+    StackedPage as CoreStackedPage,
 };
 use pageful::{Color as PfColor, ImageBuf};
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,13 @@ export interface RegionOptionsInput {
 }
 
 export interface ExpandOptionsInput {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+
+export interface MarginsOptionsInput {
   top?: number;
   bottom?: number;
   left?: number;
@@ -174,6 +182,9 @@ extern "C" {
 
     #[wasm_bindgen(typescript_type = "ExpandOptionsInput")]
     pub type JsExpandOptionsInput;
+
+    #[wasm_bindgen(typescript_type = "MarginsOptionsInput")]
+    pub type JsMarginsOptionsInput;
 
     #[wasm_bindgen(typescript_type = "OpenOptionsInput")]
     pub type JsOpenOptionsInput;
@@ -364,8 +375,8 @@ pub fn infer_style_from_font_js(font_name: &str) -> Result<JsFontStyle, JsValue>
 /// so callers can inspect the match and move directionally from it.
 #[wasm_bindgen]
 pub struct Match {
-    page: Rc<CorePage>,
-    scope: Option<Rc<CoreRegion>>,
+    page: Arc<CorePage>,
+    scope: Option<Arc<CoreRegion>>,
     scope_overlap: Overlap,
     index: usize,
 }
@@ -520,8 +531,8 @@ impl Match {
             )
         })?;
         Ok(Region {
-            page: Rc::clone(&self.page),
-            region: Rc::new(region),
+            page: Arc::clone(&self.page),
+            region: Arc::new(region),
         })
     }
 }
@@ -529,12 +540,19 @@ impl Match {
 /// Generated directional region view on a WASM `Page`.
 #[wasm_bindgen]
 pub struct Region {
-    page: Rc<CorePage>,
-    region: Rc<CoreRegion>,
+    page: Arc<CorePage>,
+    region: Arc<CoreRegion>,
 }
 
 #[wasm_bindgen]
 impl Region {
+    #[wasm_bindgen(getter)]
+    pub fn page(&self) -> Page {
+        Page {
+            page: Arc::clone(&self.page),
+        }
+    }
+
     #[wasm_bindgen(getter)]
     pub fn bbox(&self) -> Vec<f64> {
         vec![
@@ -562,8 +580,8 @@ impl Region {
             .expand(top, bottom, left, right)
             .map_err(js_core_err)?;
         Ok(Region {
-            page: Rc::clone(&self.page),
-            region: Rc::new(next),
+            page: Arc::clone(&self.page),
+            region: Arc::new(next),
         })
     }
 
@@ -594,8 +612,8 @@ impl Region {
             .select_indices(&self.page.elements, &sel, ov)
             .map_err(js_core_err)?;
         Ok(hits.into_iter().next().map(|index| Match {
-            page: Rc::clone(&self.page),
-            scope: Some(Rc::clone(&self.region)),
+            page: Arc::clone(&self.page),
+            scope: Some(Arc::clone(&self.region)),
             scope_overlap: ov,
             index,
         }))
@@ -615,8 +633,8 @@ impl Region {
         Ok(hits
             .into_iter()
             .map(|index| Match {
-                page: Rc::clone(&self.page),
-                scope: Some(Rc::clone(&self.region)),
+                page: Arc::clone(&self.page),
+                scope: Some(Arc::clone(&self.region)),
                 scope_overlap: ov,
                 index,
             })
@@ -643,8 +661,8 @@ impl Region {
             .direction_from_index_with_overlap(&self.page.elements, dir, idx, &opts, ov)
             .map_err(js_core_err)?;
         Ok(res.map(|region| Region {
-            page: Rc::clone(&self.page),
-            region: Rc::new(region),
+            page: Arc::clone(&self.page),
+            region: Arc::new(region),
         }))
     }
 
@@ -656,13 +674,18 @@ impl Region {
             .map_err(js_core_err)?;
         Ok(RenderedImage { image })
     }
+
+    #[wasm_bindgen(js_name = toFlow)]
+    pub fn to_flow(&self) -> Flow {
+        Flow::from_region(self)
+    }
 }
 
 /// Stateful browser handle holding parsed elements inside WASM memory so live
 /// selector inspectors run per-keystroke queries with zero re-serialization.
 #[wasm_bindgen]
 pub struct Page {
-    page: Rc<CorePage>,
+    page: Arc<CorePage>,
 }
 
 #[wasm_bindgen]
@@ -676,7 +699,7 @@ impl Page {
         let elems = parse_elements_js(elements)?;
         let core_page = CorePage::new(elems, width, height).map_err(js_core_err)?;
         Ok(Page {
-            page: Rc::new(core_page),
+            page: Arc::new(core_page),
         })
     }
 
@@ -704,7 +727,7 @@ impl Page {
     pub fn find(&self, query: &str) -> Result<Option<Match>, JsValue> {
         let hits = self.select_indices(query)?;
         Ok(hits.into_iter().next().map(|index| Match {
-            page: Rc::clone(&self.page),
+            page: Arc::clone(&self.page),
             scope: None,
             scope_overlap: Overlap::Center,
             index,
@@ -717,7 +740,7 @@ impl Page {
         Ok(hits
             .into_iter()
             .map(|index| Match {
-                page: Rc::clone(&self.page),
+                page: Arc::clone(&self.page),
                 scope: None,
                 scope_overlap: Overlap::Center,
                 index,
@@ -756,8 +779,8 @@ impl Page {
             .direction_from_index(dir, idx, &opts)
             .map_err(js_core_err)?;
         Ok(res.map(|region| Region {
-            page: Rc::clone(&self.page),
-            region: Rc::new(region),
+            page: Arc::clone(&self.page),
+            region: Arc::new(region),
         }))
     }
 
@@ -774,30 +797,7 @@ impl Page {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
         };
-        let out: Vec<JsPdfWord<'_>> = src
-            .words
-            .iter()
-            .map(|w| JsPdfWord {
-                x0: w.x0,
-                top: w.top,
-                x1: w.x1,
-                bottom: w.bottom,
-                text: &w.text,
-                font: w.font.as_deref(),
-                size: w.size,
-                bold: w.bold,
-                italic: w.italic,
-                color: w.color.as_ref().map(JsPdfColor::from_pf),
-                is_ocr: w.is_ocr,
-                split_left: w.split_left,
-                direction: word_direction(w.direction, &w.text).as_str(),
-                underline: w.underline,
-                strike: w.strike,
-                highlight: w.highlight,
-            })
-            .collect();
-        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
-        out.serialize(&serializer).map_err(js_serde_err)
+        serialize_pdf_words(&src.words)
     }
 
     #[wasm_bindgen(getter, unchecked_return_type = "PdfLine[] | undefined")]
@@ -805,22 +805,7 @@ impl Page {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
         };
-        let out: Vec<JsPdfLine<'_>> = src
-            .lines
-            .iter()
-            .map(|l| JsPdfLine {
-                x0: l.x0,
-                top: l.top,
-                x1: l.x1,
-                bottom: l.bottom,
-                linewidth: l.linewidth,
-                stroked: l.stroked,
-                stroke_color: l.stroke_color.as_ref().map(JsPdfColor::from_pf),
-                source: &l.source,
-            })
-            .collect();
-        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
-        out.serialize(&serializer).map_err(js_serde_err)
+        serialize_pdf_lines(&src.lines)
     }
 
     #[wasm_bindgen(getter, unchecked_return_type = "PdfRect[] | undefined")]
@@ -828,23 +813,7 @@ impl Page {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
         };
-        let out: Vec<JsPdfRect<'_>> = src
-            .rects
-            .iter()
-            .map(|r| JsPdfRect {
-                x0: r.x0,
-                top: r.top,
-                x1: r.x1,
-                bottom: r.bottom,
-                linewidth: r.linewidth,
-                stroked: r.stroked,
-                filled: r.filled,
-                stroke_color: r.stroke_color.as_ref().map(JsPdfColor::from_pf),
-                fill_color: r.fill_color.as_ref().map(JsPdfColor::from_pf),
-            })
-            .collect();
-        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
-        out.serialize(&serializer).map_err(js_serde_err)
+        serialize_pdf_rects(&src.rects)
     }
 
     #[wasm_bindgen(getter, unchecked_return_type = "PdfPicture[] | undefined")]
@@ -852,18 +821,7 @@ impl Page {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
         };
-        let out: Vec<JsPdfPicture> = src
-            .pictures
-            .iter()
-            .map(|p| JsPdfPicture {
-                x0: p.x0,
-                top: p.top,
-                x1: p.x1,
-                bottom: p.bottom,
-            })
-            .collect();
-        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
-        out.serialize(&serializer).map_err(js_serde_err)
+        serialize_pdf_pictures(&src.pictures)
     }
 
     #[wasm_bindgen(getter, unchecked_return_type = "PdfLink[] | undefined")]
@@ -871,19 +829,12 @@ impl Page {
         let Some(src) = self.page.source_page() else {
             return Ok(JsValue::UNDEFINED);
         };
-        let out: Vec<JsPdfLink<'_>> = src
-            .links
-            .iter()
-            .map(|l| JsPdfLink {
-                x0: l.x0,
-                top: l.top,
-                x1: l.x1,
-                bottom: l.bottom,
-                url: &l.url,
-            })
-            .collect();
-        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
-        out.serialize(&serializer).map_err(js_serde_err)
+        serialize_pdf_links(&src.links)
+    }
+
+    #[wasm_bindgen(js_name = toFlow)]
+    pub fn to_flow(&self) -> Flow {
+        Flow::from_page(self)
     }
 
     pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
@@ -1217,12 +1168,679 @@ impl PdfDocument {
         }
         let core_page = doc.page(index as usize).map_err(js_core_err)?;
         Ok(Page {
-            page: Rc::new(core_page),
+            page: Arc::new(core_page),
         })
+    }
+
+    pub fn pages(&self, start: Option<f64>, end: Option<f64>) -> Result<Flow, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let count = doc.page_count();
+        let resolve_idx = |raw: f64| -> Result<usize, JsValue> {
+            if !raw.is_finite() || raw.fract() != 0.0 {
+                return Err(js_typed_err(
+                    "invalid_argument",
+                    &format!("page slice index must be an integer, got {raw}"),
+                ));
+            }
+            let i = raw as isize;
+            let norm = if i < 0 {
+                (count as isize + i).max(0) as usize
+            } else {
+                (i as usize).min(count)
+            };
+            Ok(norm)
+        };
+        let s = match start {
+            Some(v) => resolve_idx(v)?,
+            None => 0,
+        };
+        let e = match end {
+            Some(v) => resolve_idx(v)?,
+            None => count,
+        };
+        Ok(Flow {
+            flow: doc.pages_range(s, e),
+        })
+    }
+
+    pub fn margins(&self, options: Option<JsMarginsOptionsInput>) -> Result<Flow, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let (top, bottom, left, right) = parse_margins_opts(options)?;
+        let flow = doc.margins(top, bottom, left, right).map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn crop(&self, bbox: JsBBoxInput) -> Result<Flow, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let b = parse_bbox_js(bbox)?;
+        Ok(Flow { flow: doc.crop(b) })
+    }
+
+    pub fn find(
+        &self,
+        query: &str,
+        overlap: Option<String>,
+    ) -> Result<Option<FlowMatch>, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let ov = parse_overlap(overlap)?;
+        let hit = CoreFlow::from_pdf(doc.clone())
+            .find_with_overlap(&sel, ov)
+            .map_err(js_core_err)?;
+        Ok(hit.map(|inner| FlowMatch { inner }))
+    }
+
+    #[wasm_bindgen(js_name = findAll)]
+    pub fn find_all(
+        &self,
+        query: &str,
+        overlap: Option<String>,
+    ) -> Result<Vec<FlowMatch>, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let ov = parse_overlap(overlap)?;
+        let hits = CoreFlow::from_pdf(doc.clone())
+            .find_all_with_overlap(&sel, ov)
+            .map_err(js_core_err)?;
+        Ok(hits.into_iter().map(|inner| FlowMatch { inner }).collect())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn parts(&self) -> Result<Vec<Region>, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let parts = doc.parts().map_err(js_core_err)?;
+        Ok(parts.into_iter().map(region_from_part).collect())
+    }
+
+    pub fn stack(&self) -> Result<StackedPage, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let stacked = doc.stack().map_err(js_core_err)?;
+        Ok(StackedPage::from_core(stacked))
+    }
+
+    pub fn locate(&self, bbox: JsBBoxInput) -> Result<Vec<Region>, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        let b = parse_bbox_js(bbox)?;
+        let parts = CoreFlow::from_pdf(doc.clone())
+            .locate(b)
+            .map_err(js_core_err)?;
+        Ok(parts.into_iter().map(region_from_part).collect())
     }
 
     pub fn close(&mut self) {
         self.doc = None;
+    }
+}
+
+fn region_from_part(part: CoreFlowPart) -> Region {
+    Region {
+        page: part.page,
+        region: Arc::new(part.region),
+    }
+}
+
+fn parse_overlap(overlap: Option<String>) -> Result<Overlap, JsValue> {
+    match overlap {
+        Some(s) => Overlap::from_str(&s).map_err(js_core_err),
+        None => Ok(Overlap::Center),
+    }
+}
+
+fn parse_margins_opts(
+    options: Option<JsMarginsOptionsInput>,
+) -> Result<(f64, f64, f64, f64), JsValue> {
+    let Some(opts_wrapped) = options else {
+        return Ok((0.0, 0.0, 0.0, 0.0));
+    };
+    let options: JsValue = opts_wrapped.into();
+    if options.is_undefined() || options.is_null() {
+        return Ok((0.0, 0.0, 0.0, 0.0));
+    }
+    if !options.is_object() || js_sys::Array::is_array(&options) {
+        return Err(js_typed_err(
+            "invalid_argument",
+            "margins() options must be a plain object such as { top, bottom, left, right }",
+        ));
+    }
+    let keys = js_sys::Object::keys(&js_sys::Object::from(options.clone()));
+    for k in keys.iter() {
+        let Some(name) = k.as_string() else {
+            continue;
+        };
+        if !ALLOWED_EXPAND_OPTION_KEYS.contains(&name.as_str()) {
+            return Err(js_typed_err(
+                "invalid_argument",
+                &format!("unknown margins() option {name:?}"),
+            ));
+        }
+    }
+    let raw: JsExpandOptions = serde_wasm_bindgen::from_value(options).map_err(js_serde_err)?;
+    Ok((
+        raw.top.unwrap_or(0.0),
+        raw.bottom.unwrap_or(0.0),
+        raw.left.unwrap_or(0.0),
+        raw.right.unwrap_or(0.0),
+    ))
+}
+
+fn serialize_pdf_words(words: &[pageful::Word]) -> Result<JsValue, JsValue> {
+    let out: Vec<JsPdfWord<'_>> = words
+        .iter()
+        .map(|w| JsPdfWord {
+            x0: w.x0,
+            top: w.top,
+            x1: w.x1,
+            bottom: w.bottom,
+            text: &w.text,
+            font: w.font.as_deref(),
+            size: w.size,
+            bold: w.bold,
+            italic: w.italic,
+            color: w.color.as_ref().map(JsPdfColor::from_pf),
+            is_ocr: w.is_ocr,
+            split_left: w.split_left,
+            direction: word_direction(w.direction, &w.text).as_str(),
+            underline: w.underline,
+            strike: w.strike,
+            highlight: w.highlight,
+        })
+        .collect();
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    out.serialize(&serializer).map_err(js_serde_err)
+}
+
+fn serialize_pdf_lines(lines: &[pageful::Line]) -> Result<JsValue, JsValue> {
+    let out: Vec<JsPdfLine<'_>> = lines
+        .iter()
+        .map(|l| JsPdfLine {
+            x0: l.x0,
+            top: l.top,
+            x1: l.x1,
+            bottom: l.bottom,
+            linewidth: l.linewidth,
+            stroked: l.stroked,
+            stroke_color: l.stroke_color.as_ref().map(JsPdfColor::from_pf),
+            source: &l.source,
+        })
+        .collect();
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    out.serialize(&serializer).map_err(js_serde_err)
+}
+
+fn serialize_pdf_rects(rects: &[pageful::Rect]) -> Result<JsValue, JsValue> {
+    let out: Vec<JsPdfRect<'_>> = rects
+        .iter()
+        .map(|r| JsPdfRect {
+            x0: r.x0,
+            top: r.top,
+            x1: r.x1,
+            bottom: r.bottom,
+            linewidth: r.linewidth,
+            stroked: r.stroked,
+            filled: r.filled,
+            stroke_color: r.stroke_color.as_ref().map(JsPdfColor::from_pf),
+            fill_color: r.fill_color.as_ref().map(JsPdfColor::from_pf),
+        })
+        .collect();
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    out.serialize(&serializer).map_err(js_serde_err)
+}
+
+fn serialize_pdf_pictures(pictures: &[pageful::Picture]) -> Result<JsValue, JsValue> {
+    let out: Vec<JsPdfPicture> = pictures
+        .iter()
+        .map(|p| JsPdfPicture {
+            x0: p.x0,
+            top: p.top,
+            x1: p.x1,
+            bottom: p.bottom,
+        })
+        .collect();
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    out.serialize(&serializer).map_err(js_serde_err)
+}
+
+fn serialize_pdf_links(links: &[pageful::Link]) -> Result<JsValue, JsValue> {
+    let out: Vec<JsPdfLink<'_>> = links
+        .iter()
+        .map(|l| JsPdfLink {
+            x0: l.x0,
+            top: l.top,
+            x1: l.x1,
+            bottom: l.bottom,
+            url: &l.url,
+        })
+        .collect();
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    out.serialize(&serializer).map_err(js_serde_err)
+}
+
+/// Ordered sequence of page segments supporting cross-page queries, margins, and stacking.
+#[wasm_bindgen]
+pub struct Flow {
+    flow: CoreFlow,
+}
+
+#[wasm_bindgen]
+impl Flow {
+    pub fn empty() -> Flow {
+        Flow {
+            flow: CoreFlow::empty(),
+        }
+    }
+
+    #[wasm_bindgen(js_name = fromPage)]
+    pub fn from_page(page: &Page) -> Flow {
+        Flow {
+            flow: CoreFlow::from_pages(vec![Arc::clone(&page.page)]),
+        }
+    }
+
+    #[wasm_bindgen(js_name = fromRegion)]
+    pub fn from_region(region: &Region) -> Flow {
+        Flow {
+            flow: CoreFlow::from_parts(vec![CoreFlowPart {
+                page: Arc::clone(&region.page),
+                region: (*region.region).clone(),
+                page_index: None,
+            }]),
+        }
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.flow.len()
+    }
+
+    pub fn concat(&self, other: &Flow) -> Flow {
+        Flow {
+            flow: self.flow.concat(&other.flow),
+        }
+    }
+
+    #[wasm_bindgen(js_name = concatRegion)]
+    pub fn concat_region(&self, region: &Region) -> Flow {
+        let rhs = CoreFlow::from_parts(vec![CoreFlowPart {
+            page: Arc::clone(&region.page),
+            region: (*region.region).clone(),
+            page_index: None,
+        }]);
+        Flow {
+            flow: self.flow.concat(&rhs),
+        }
+    }
+
+    #[wasm_bindgen(js_name = concatPage)]
+    pub fn concat_page(&self, page: &Page) -> Flow {
+        let rhs = CoreFlow::from_pages(vec![Arc::clone(&page.page)]);
+        Flow {
+            flow: self.flow.concat(&rhs),
+        }
+    }
+
+    pub fn margins(&self, options: Option<JsMarginsOptionsInput>) -> Result<Flow, JsValue> {
+        let (top, bottom, left, right) = parse_margins_opts(options)?;
+        let flow = self
+            .flow
+            .margins(top, bottom, left, right)
+            .map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn crop(&self, bbox: JsBBoxInput) -> Result<Flow, JsValue> {
+        let b = parse_bbox_js(bbox)?;
+        Ok(Flow {
+            flow: self.flow.crop(b),
+        })
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn parts(&self) -> Result<Vec<Region>, JsValue> {
+        let parts = self.flow.parts().map_err(js_core_err)?;
+        Ok(parts.into_iter().map(region_from_part).collect())
+    }
+
+    pub fn find(
+        &self,
+        query: &str,
+        overlap: Option<String>,
+    ) -> Result<Option<FlowMatch>, JsValue> {
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let ov = parse_overlap(overlap)?;
+        let hit = self
+            .flow
+            .find_with_overlap(&sel, ov)
+            .map_err(js_core_err)?;
+        Ok(hit.map(|inner| FlowMatch { inner }))
+    }
+
+    #[wasm_bindgen(js_name = findAll)]
+    pub fn find_all(
+        &self,
+        query: &str,
+        overlap: Option<String>,
+    ) -> Result<Vec<FlowMatch>, JsValue> {
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let ov = parse_overlap(overlap)?;
+        let hits = self
+            .flow
+            .find_all_with_overlap(&sel, ov)
+            .map_err(js_core_err)?;
+        Ok(hits.into_iter().map(|inner| FlowMatch { inner }).collect())
+    }
+
+    pub fn stack(&self) -> Result<StackedPage, JsValue> {
+        let stacked = self.flow.stack().map_err(js_core_err)?;
+        Ok(StackedPage::from_core(stacked))
+    }
+
+    pub fn locate(&self, bbox: JsBBoxInput) -> Result<Vec<Region>, JsValue> {
+        let b = parse_bbox_js(bbox)?;
+        let parts = self.flow.locate(b).map_err(js_core_err)?;
+        Ok(parts.into_iter().map(region_from_part).collect())
+    }
+}
+
+/// Navigable match returned by `Flow.find()` / `PdfDocument.find()`, pinned to its physical page.
+#[wasm_bindgen]
+pub struct FlowMatch {
+    inner: CoreFlowMatch,
+}
+
+#[wasm_bindgen]
+impl FlowMatch {
+    #[wasm_bindgen(getter)]
+    pub fn page(&self) -> Page {
+        Page {
+            page: Arc::clone(self.inner.page()),
+        }
+    }
+
+    #[wasm_bindgen(getter, js_name = pageIndex)]
+    pub fn page_index(&self) -> Option<usize> {
+        self.inner.page_index()
+    }
+
+    #[wasm_bindgen(getter, js_name = segmentIndex)]
+    pub fn segment_index(&self) -> usize {
+        self.inner.segment_index()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn index(&self) -> usize {
+        self.inner.index()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        self.inner.element().kind.canonical_name().to_string()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bbox(&self) -> Vec<f64> {
+        let b = self.inner.bbox();
+        vec![b.x0, b.top, b.x1, b.bottom]
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> Option<String> {
+        self.inner.element().text.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn font(&self) -> Option<String> {
+        self.inner.element().font.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> Option<f64> {
+        self.inner.element().size
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bold(&self) -> Option<bool> {
+        self.inner.element().bold
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn italic(&self) -> Option<bool> {
+        self.inner.element().italic
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn color(&self) -> Option<String> {
+        self.inner.element().color.map(format_hex)
+    }
+
+    #[wasm_bindgen(getter, js_name = strokeColor)]
+    pub fn stroke_color(&self) -> Option<String> {
+        self.inner.element().stroke_color.map(format_hex)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn filled(&self) -> Option<bool> {
+        self.inner.element().filled
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn stroked(&self) -> Option<bool> {
+        self.inner.element().stroked
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn linewidth(&self) -> Option<f64> {
+        self.inner.element().linewidth
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn source(&self) -> Option<String> {
+        self.inner.element().source.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn direction(&self) -> Option<String> {
+        self.inner.element().direction.map(|d| d.as_str().to_string())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn confidence(&self) -> Option<f64> {
+        self.inner.element().confidence
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn attrs(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.inner.element().attrs).map_err(js_serde_err)
+    }
+
+    pub fn below(&self, options: Option<JsRegionOptionsInput>) -> Result<Flow, JsValue> {
+        let opts = parse_region_opts(options)?;
+        let flow = self.inner.below(&opts).map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn above(&self, options: Option<JsRegionOptionsInput>) -> Result<Flow, JsValue> {
+        let opts = parse_region_opts(options)?;
+        let flow = self.inner.above(&opts).map_err(js_core_err)?;
+        Ok(Flow { flow })
+    }
+
+    pub fn left(&self, options: Option<JsRegionOptionsInput>) -> Result<Region, JsValue> {
+        let opts = parse_region_opts(options)?;
+        let region = self.inner.left(&opts).map_err(js_core_err)?;
+        Ok(Region {
+            page: Arc::clone(self.inner.page()),
+            region: Arc::new(region),
+        })
+    }
+
+    pub fn right(&self, options: Option<JsRegionOptionsInput>) -> Result<Region, JsValue> {
+        let opts = parse_region_opts(options)?;
+        let region = self.inner.right(&opts).map_err(js_core_err)?;
+        Ok(Region {
+            page: Arc::clone(self.inner.page()),
+            region: Arc::new(region),
+        })
+    }
+
+    pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
+        let d = validate_dpi(dpi)?;
+        let image = self.inner.render(d).map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+}
+
+/// Virtual page formed by stacking every segment of a `Flow` vertically.
+#[wasm_bindgen]
+pub struct StackedPage {
+    stacked: Arc<CoreStackedPage>,
+    page: Arc<CorePage>,
+}
+
+impl StackedPage {
+    fn from_core(stacked: CoreStackedPage) -> Self {
+        let page = Arc::new(stacked.page.clone());
+        Self {
+            stacked: Arc::new(stacked),
+            page,
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl StackedPage {
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> f64 {
+        self.stacked.width()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> f64 {
+        self.stacked.height()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bbox(&self) -> Vec<f64> {
+        let b = self.stacked.bbox();
+        vec![b.x0, b.top, b.x1, b.bottom]
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfWord[] | undefined")]
+    pub fn words(&self) -> Result<JsValue, JsValue> {
+        let Some(words) = self.stacked.words() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        serialize_pdf_words(words)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfLine[] | undefined")]
+    pub fn lines(&self) -> Result<JsValue, JsValue> {
+        let Some(lines) = self.stacked.lines() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        serialize_pdf_lines(lines)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfRect[] | undefined")]
+    pub fn rects(&self) -> Result<JsValue, JsValue> {
+        let Some(rects) = self.stacked.rects() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        serialize_pdf_rects(rects)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfPicture[] | undefined")]
+    pub fn pictures(&self) -> Result<JsValue, JsValue> {
+        let Some(pics) = self.stacked.pictures() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        serialize_pdf_pictures(pics)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PdfLink[] | undefined")]
+    pub fn links(&self) -> Result<JsValue, JsValue> {
+        let Some(links) = self.stacked.links() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        serialize_pdf_links(links)
+    }
+
+    #[wasm_bindgen(js_name = selectIndices)]
+    pub fn select_indices(&self, query: &str) -> Result<Vec<usize>, JsValue> {
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        self.stacked.page.select_indices(&sel).map_err(js_core_err)
+    }
+
+    pub fn find(&self, query: &str) -> Result<Option<Match>, JsValue> {
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let hits = self.page.select_indices(&sel).map_err(js_core_err)?;
+        Ok(hits.into_iter().next().map(|index| Match {
+            page: Arc::clone(&self.page),
+            scope: None,
+            scope_overlap: Overlap::Center,
+            index,
+        }))
+    }
+
+    #[wasm_bindgen(js_name = findAll)]
+    pub fn find_all(&self, query: &str) -> Result<Vec<Match>, JsValue> {
+        let sel = Selector::parse(query).map_err(js_core_err)?;
+        let hits = self.page.select_indices(&sel).map_err(js_core_err)?;
+        Ok(hits
+            .into_iter()
+            .map(|index| Match {
+                page: Arc::clone(&self.page),
+                scope: None,
+                scope_overlap: Overlap::Center,
+                index,
+            })
+            .collect())
+    }
+
+    pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
+        let d = validate_dpi(dpi)?;
+        let image = self.stacked.render(d).map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+
+    #[wasm_bindgen(js_name = renderArea)]
+    pub fn render_area(
+        &self,
+        bbox: JsBBoxInput,
+        dpi: Option<f64>,
+    ) -> Result<RenderedImage, JsValue> {
+        let b = parse_bbox_js(bbox)?;
+        let d = validate_dpi(dpi)?;
+        let image = self.stacked.render_area(b, d).map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+
+    pub fn locate(&self, bbox: JsBBoxInput) -> Result<Vec<Region>, JsValue> {
+        let b = parse_bbox_js(bbox)?;
+        Ok(self.stacked.locate(b).into_iter().map(region_from_part).collect())
     }
 }
 

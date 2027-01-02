@@ -289,8 +289,84 @@ class Document:
     def __len__(self) -> int:
         return len(self._require_open())
 
-    def __getitem__(self, index: int) -> Any:
+    def __getitem__(self, index: Union[int, slice]) -> Any:
+        if isinstance(index, slice):
+            from boxselect import Flow
+
+            doc = self._require_open()
+            count = len(doc)
+            start, stop, step = index.indices(count)
+            if step == 1:
+                return Flow._from_core(doc.pages_range(start, stop))
+            indices = range(start, stop, step)
+            parts = [doc.pages_range(i, i + 1) for i in indices]
+            return Flow._from_core(_core.Flow.from_items(parts))
         return self.page(index)
+
+    def pages(self, start: int = 0, end: Optional[int] = None) -> Any:
+        """Return a lazy :class:`boxselect.Flow` covering pages ``start..end``."""
+        from boxselect import Flow
+
+        doc = self._require_open()
+        count = len(doc)
+        s = max(0, count + start) if start < 0 else min(start, count)
+        if end is None:
+            e = count
+        else:
+            e = max(0, count + end) if end < 0 else min(end, count)
+        return Flow._from_core(doc.pages_range(s, e))
+
+    def margins(
+        self,
+        *,
+        top: float = 0.0,
+        bottom: float = 0.0,
+        left: float = 0.0,
+        right: float = 0.0,
+    ) -> Any:
+        """Return a lazy :class:`boxselect.Flow` with uniform margins trimmed off every page."""
+        from boxselect import Flow
+
+        return Flow._from_core(
+            self._require_open().margins(top=top, bottom=bottom, left=left, right=right)
+        )
+
+    def crop(self, bbox: Any) -> Any:
+        """Return a lazy :class:`boxselect.Flow` cropping every page to *bbox*."""
+        from boxselect import Flow
+
+        bbox_arg = bbox if isinstance(bbox, dict) else list(bbox)
+        return Flow._from_core(self._require_open().crop(bbox_arg))
+
+    def find(self, query: Any, *, overlap: str = "center") -> Any:
+        """Find the first matching element across all pages, loading pages lazily until found."""
+        from boxselect import FlowMatch, _unwrap_query
+
+        hit = self._require_open().find(_unwrap_query(query), overlap=overlap)
+        return FlowMatch(hit) if hit is not None else None
+
+    def find_all(self, query: Any, *, overlap: str = "center") -> Any:
+        """Find all matching elements across all pages in reading order."""
+        from boxselect import FlowMatch, _unwrap_query
+
+        return [FlowMatch(h) for h in self._require_open().find_all(_unwrap_query(query), overlap=overlap)]
+
+    @property
+    def parts(self) -> Any:
+        """Materialize every page as a :class:`boxselect.Region`."""
+        from boxselect import Page, Region
+
+        return [Region(r, Page._from_core(p)) for p, r, _ in self._require_open().parts()]
+
+    def stack(self) -> Any:
+        """Stack all pages vertically into a virtual :class:`boxselect.StackedPage`."""
+        from boxselect import StackedPage
+
+        return StackedPage(self._require_open().stack())
+
+    def locate(self, bbox: Any) -> Any:
+        """Map a stacked-page bounding box back to physical :class:`boxselect.Region` part(s)."""
+        return self.pages().locate(bbox)
 
     def __iter__(self) -> Iterator[Any]:
         return (self.page(i) for i in range(len(self)))

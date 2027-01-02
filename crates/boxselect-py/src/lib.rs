@@ -8,7 +8,8 @@ use std::sync::Arc;
 use boxselect::{
     color_from_numeric_seq, format_hex, infer_style_from_font as core_infer_style,
     ocr_score as core_ocr_score, parse_color, BBox, CrossSize, Dir, Direction, Element, Error,
-    Kind, OpenOptions, Overlap, Page, PdfDocument, Region, RegionOptions, Selector, Value,
+    Flow, FlowMatch, FlowPart, Kind, OpenOptions, Overlap, Page, PdfDocument, Region,
+    RegionOptions, Selector, StackedPage, Value,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyIndexError, PyOSError, PyValueError};
@@ -509,6 +510,167 @@ impl PyDocument {
             page: Arc::new(page),
         })
     }
+
+    fn pages_range(&self, start: usize, end: usize) -> PyFlow {
+        PyFlow {
+            flow: self.doc.pages_range(start, end),
+        }
+    }
+
+    #[pyo3(signature = (*, top=0.0, bottom=0.0, left=0.0, right=0.0))]
+    fn margins(&self, top: f64, bottom: f64, left: f64, right: f64) -> PyResult<PyFlow> {
+        let flow = self.doc.margins(top, bottom, left, right).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    fn crop(&self, bbox: &Bound<'_, PyAny>) -> PyResult<PyFlow> {
+        let b = py_to_bbox(bbox)?;
+        Ok(PyFlow {
+            flow: self.doc.crop(b),
+        })
+    }
+
+    #[pyo3(signature = (query, *, overlap="center"))]
+    fn find(
+        &self,
+        py: Python<'_>,
+        query: &Bound<'_, PyAny>,
+        overlap: &str,
+    ) -> PyResult<Option<PyFlowMatch>> {
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let doc = self.doc.clone();
+        let hit = py
+            .detach(move || Flow::from_pdf(doc).find_with_overlap(&sel, ov))
+            .map_err(map_err)?;
+        Ok(hit.map(|m| PyFlowMatch { inner: m }))
+    }
+
+    #[pyo3(signature = (query, *, overlap="center"))]
+    fn find_all(
+        &self,
+        py: Python<'_>,
+        query: &Bound<'_, PyAny>,
+        overlap: &str,
+    ) -> PyResult<Vec<PyFlowMatch>> {
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let doc = self.doc.clone();
+        let hits = py
+            .detach(move || Flow::from_pdf(doc).find_all_with_overlap(&sel, ov))
+            .map_err(map_err)?;
+        Ok(hits.into_iter().map(|m| PyFlowMatch { inner: m }).collect())
+    }
+
+    fn parts(&self, py: Python<'_>) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {
+        let doc = self.doc.clone();
+        let parts = py.detach(move || doc.parts()).map_err(map_err)?;
+        Ok(parts.into_iter().map(flow_part_to_py).collect())
+    }
+
+    fn stack(&self, py: Python<'_>) -> PyResult<PyStackedPage> {
+        let doc = self.doc.clone();
+        let stacked = py.detach(move || doc.stack()).map_err(map_err)?;
+        Ok(PyStackedPage {
+            stacked: Arc::new(stacked),
+        })
+    }
+}
+
+fn flow_part_to_py(part: FlowPart) -> (PyPage, PyRegion, Option<usize>) {
+    let page = PyPage {
+        page: Arc::clone(&part.page),
+    };
+    let region = PyRegion {
+        page: part.page,
+        region: part.region,
+    };
+    (page, region, part.page_index)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pack_source_parts_py<'py>(
+    py: Python<'py>,
+    raw_chars: &[pageful::Char],
+    page_chars: &[usize],
+    raw_words: &[pageful::Word],
+    raw_lines: &[pageful::Line],
+    raw_rects: &[pageful::Rect],
+    raw_pictures: &[pageful::Picture],
+    raw_links: &[pageful::Link],
+    bbox: (f64, f64, f64, f64),
+) -> PyResult<Bound<'py, PyTuple>> {
+    let chars: Vec<_> = raw_chars
+        .iter()
+        .map(|c| (c.x0, c.top, c.x1, c.bottom, c.text.as_str()))
+        .collect();
+    let mut words = Vec::with_capacity(raw_words.len());
+    for w in raw_words {
+        let style = (
+            w.font.as_deref(),
+            w.size,
+            w.bold,
+            w.italic,
+            pageful_color_to_py(py, &w.color)?,
+            w.is_ocr,
+            w.split_left,
+            boxselect::word_direction(w.direction, &w.text).as_str(),
+            w.underline,
+            w.strike,
+            w.highlight,
+        );
+        words.push((
+            (w.x0, w.top, w.x1, w.bottom, w.text.as_str()),
+            w.chars.clone(),
+            style,
+        ));
+    }
+    let mut lines = Vec::with_capacity(raw_lines.len());
+    for l in raw_lines {
+        lines.push((
+            l.x0,
+            l.top,
+            l.x1,
+            l.bottom,
+            l.linewidth,
+            l.stroked,
+            pageful_color_to_py(py, &l.stroke_color)?,
+            l.source.as_str(),
+        ));
+    }
+    let mut rects = Vec::with_capacity(raw_rects.len());
+    for r in raw_rects {
+        let colors = (
+            pageful_color_to_py(py, &r.stroke_color)?,
+            pageful_color_to_py(py, &r.fill_color)?,
+        );
+        rects.push((
+            (r.x0, r.top, r.x1, r.bottom),
+            r.linewidth,
+            r.stroked,
+            r.filled,
+            colors,
+        ));
+    }
+    let pictures: Vec<_> = raw_pictures
+        .iter()
+        .map(|p| (p.x0, p.top, p.x1, p.bottom))
+        .collect();
+    let links: Vec<_> = raw_links
+        .iter()
+        .map(|l| ((l.x0, l.top, l.x1, l.bottom), l.url.as_str()))
+        .collect();
+    (
+        chars,
+        page_chars.to_vec(),
+        words,
+        lines,
+        rects,
+        pictures,
+        links,
+        bbox,
+    )
+        .into_pyobject(py)
 }
 
 fn pageful_color_to_py<'py>(
@@ -549,82 +711,18 @@ impl PyPage {
         let Some(src) = self.page.source_page() else {
             return Ok(None);
         };
-        let chars: Vec<_> = src
-            .chars
-            .iter()
-            .map(|c| (c.x0, c.top, c.x1, c.bottom, c.text.as_str()))
-            .collect();
-        let mut words = Vec::with_capacity(src.words.len());
-        for w in &src.words {
-            let style = (
-                w.font.as_deref(),
-                w.size,
-                w.bold,
-                w.italic,
-                pageful_color_to_py(py, &w.color)?,
-                w.is_ocr,
-                w.split_left,
-                boxselect::word_direction(w.direction, &w.text).as_str(),
-                w.underline,
-                w.strike,
-                w.highlight,
-            );
-            words.push((
-                (w.x0, w.top, w.x1, w.bottom, w.text.as_str()),
-                w.chars.clone(),
-                style,
-            ));
-        }
-        let mut lines = Vec::with_capacity(src.lines.len());
-        for l in &src.lines {
-            lines.push((
-                l.x0,
-                l.top,
-                l.x1,
-                l.bottom,
-                l.linewidth,
-                l.stroked,
-                pageful_color_to_py(py, &l.stroke_color)?,
-                l.source.as_str(),
-            ));
-        }
-        let mut rects = Vec::with_capacity(src.rects.len());
-        for r in &src.rects {
-            let colors = (
-                pageful_color_to_py(py, &r.stroke_color)?,
-                pageful_color_to_py(py, &r.fill_color)?,
-            );
-            rects.push((
-                (r.x0, r.top, r.x1, r.bottom),
-                r.linewidth,
-                r.stroked,
-                r.filled,
-                colors,
-            ));
-        }
-        let pictures: Vec<_> = src
-            .pictures
-            .iter()
-            .map(|p| (p.x0, p.top, p.x1, p.bottom))
-            .collect();
-        let links: Vec<_> = src
-            .links
-            .iter()
-            .map(|l| ((l.x0, l.top, l.x1, l.bottom), l.url.as_str()))
-            .collect();
         let bbox = (src.bbox.x0, src.bbox.top, src.bbox.x1, src.bbox.bottom);
-        let tup = (
-            chars,
-            src.page_chars.clone(),
-            words,
-            lines,
-            rects,
-            pictures,
-            links,
+        Ok(Some(pack_source_parts_py(
+            py,
+            &src.chars,
+            &src.page_chars,
+            &src.words,
+            &src.lines,
+            &src.rects,
+            &src.pictures,
+            &src.links,
             bbox,
-        )
-            .into_pyobject(py)?;
-        Ok(Some(tup))
+        )?))
     }
 
     #[pyo3(signature = (dpi=144.0, *, area=None))]
@@ -812,6 +910,436 @@ impl PyPage {
     }
 }
 
+#[pyclass(name = "Flow")]
+struct PyFlow {
+    flow: Flow,
+}
+
+#[pymethods]
+impl PyFlow {
+    #[staticmethod]
+    fn from_items(items: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut flow = Flow::empty();
+        let iter = items.try_iter()?;
+        for item_res in iter {
+            let item = item_res?;
+            if let Ok(f) = item.cast::<PyFlow>() {
+                flow = flow.concat(&f.borrow().flow);
+            } else if let Ok(p) = item.cast::<PyPage>() {
+                let next = Flow::from_pages(vec![Arc::clone(&p.borrow().page)]);
+                flow = flow.concat(&next);
+            } else if let Ok(r) = item.cast::<PyRegion>() {
+                let rb = r.borrow();
+                let next = Flow::from_parts(vec![FlowPart {
+                    page: Arc::clone(&rb.page),
+                    region: rb.region.clone(),
+                    page_index: None,
+                }]);
+                flow = flow.concat(&next);
+            } else if let Ok(d) = item.cast::<PyDocument>() {
+                let next = Flow::from_pdf(d.borrow().doc.clone());
+                flow = flow.concat(&next);
+            } else {
+                return Err(PyValueError::new_err(
+                    "Flow items must be Page, Region, Flow, or Document objects",
+                ));
+            }
+        }
+        Ok(Self { flow })
+    }
+
+    fn __len__(&self) -> usize {
+        self.flow.len()
+    }
+
+    fn concat(&self, other: &PyFlow) -> PyFlow {
+        PyFlow {
+            flow: self.flow.concat(&other.flow),
+        }
+    }
+
+    #[pyo3(signature = (*, top=0.0, bottom=0.0, left=0.0, right=0.0))]
+    fn margins(&self, top: f64, bottom: f64, left: f64, right: f64) -> PyResult<PyFlow> {
+        let flow = self.flow.margins(top, bottom, left, right).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    fn crop(&self, bbox: &Bound<'_, PyAny>) -> PyResult<PyFlow> {
+        let b = py_to_bbox(bbox)?;
+        Ok(PyFlow {
+            flow: self.flow.crop(b),
+        })
+    }
+
+    fn parts(&self, py: Python<'_>) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {
+        let flow = self.flow.clone();
+        let parts = py.detach(move || flow.parts()).map_err(map_err)?;
+        Ok(parts.into_iter().map(flow_part_to_py).collect())
+    }
+
+    #[pyo3(signature = (query, *, overlap="center"))]
+    fn find(
+        &self,
+        py: Python<'_>,
+        query: &Bound<'_, PyAny>,
+        overlap: &str,
+    ) -> PyResult<Option<PyFlowMatch>> {
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let flow = self.flow.clone();
+        let hit = py
+            .detach(move || flow.find_with_overlap(&sel, ov))
+            .map_err(map_err)?;
+        Ok(hit.map(|m| PyFlowMatch { inner: m }))
+    }
+
+    #[pyo3(signature = (query, *, overlap="center"))]
+    fn find_all(
+        &self,
+        py: Python<'_>,
+        query: &Bound<'_, PyAny>,
+        overlap: &str,
+    ) -> PyResult<Vec<PyFlowMatch>> {
+        let sel = resolve_selector(query)?;
+        let ov = Overlap::from_str(overlap).map_err(map_err)?;
+        let flow = self.flow.clone();
+        let hits = py
+            .detach(move || flow.find_all_with_overlap(&sel, ov))
+            .map_err(map_err)?;
+        Ok(hits.into_iter().map(|m| PyFlowMatch { inner: m }).collect())
+    }
+
+    fn stack(&self, py: Python<'_>) -> PyResult<PyStackedPage> {
+        let flow = self.flow.clone();
+        let stacked = py.detach(move || flow.stack()).map_err(map_err)?;
+        Ok(PyStackedPage {
+            stacked: Arc::new(stacked),
+        })
+    }
+
+    fn locate(
+        &self,
+        py: Python<'_>,
+        bbox: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {
+        let b = py_to_bbox(bbox)?;
+        let flow = self.flow.clone();
+        let parts = py.detach(move || flow.locate(b)).map_err(map_err)?;
+        Ok(parts.into_iter().map(flow_part_to_py).collect())
+    }
+}
+
+#[pyclass(name = "FlowMatch")]
+struct PyFlowMatch {
+    inner: FlowMatch,
+}
+
+#[pymethods]
+impl PyFlowMatch {
+    #[getter]
+    fn page(&self) -> PyPage {
+        PyPage {
+            page: Arc::clone(self.inner.page()),
+        }
+    }
+
+    #[getter]
+    fn page_index(&self) -> Option<usize> {
+        self.inner.page_index()
+    }
+
+    #[getter]
+    fn segment_index(&self) -> usize {
+        self.inner.segment_index()
+    }
+
+    #[getter]
+    fn index(&self) -> usize {
+        self.inner.index()
+    }
+
+    #[getter]
+    fn bbox(&self) -> (f64, f64, f64, f64) {
+        let b = self.inner.bbox();
+        (b.x0, b.top, b.x1, b.bottom)
+    }
+
+    fn element_dict(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        element_to_py_dict(py, self.inner.element())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    fn below(
+        &self,
+        py: Python<'_>,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<PyFlow> {
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let inner = self.inner.clone();
+        let flow = py.detach(move || inner.below(&opts)).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    fn above(
+        &self,
+        py: Python<'_>,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<PyFlow> {
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let inner = self.inner.clone();
+        let flow = py.detach(move || inner.above(&opts)).map_err(map_err)?;
+        Ok(PyFlow { flow })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    fn left(
+        &self,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<PyRegion> {
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let region = self.inner.left(&opts).map_err(map_err)?;
+        Ok(PyRegion {
+            page: Arc::clone(self.inner.page()),
+            region,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, until=None, size=None, cross_size=None, include_source=false, include_endpoint=true, offset=0.0))]
+    fn right(
+        &self,
+        until: Option<&Bound<'_, PyAny>>,
+        size: Option<f64>,
+        cross_size: Option<&str>,
+        include_source: bool,
+        include_endpoint: bool,
+        offset: f64,
+    ) -> PyResult<PyRegion> {
+        let opts = make_region_opts(
+            until,
+            size,
+            cross_size,
+            include_source,
+            include_endpoint,
+            offset,
+        )?;
+        let region = self.inner.right(&opts).map_err(map_err)?;
+        Ok(PyRegion {
+            page: Arc::clone(self.inner.page()),
+            region,
+        })
+    }
+
+    #[pyo3(signature = (dpi=144.0))]
+    fn render<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f32,
+    ) -> PyResult<(Bound<'py, PyBytes>, usize, usize, &'static str)> {
+        let inner = self.inner.clone();
+        let image = py.detach(move || inner.render(dpi)).map_err(map_err)?;
+        let mode = match image.format {
+            pageful::PixelFormat::Gray => "L",
+            pageful::PixelFormat::Rgb => "RGB",
+            pageful::PixelFormat::Rgba => "RGBA",
+        };
+        Ok((
+            PyBytes::new(py, &image.data),
+            image.width,
+            image.height,
+            mode,
+        ))
+    }
+
+    #[pyo3(signature = (dpi=144.0))]
+    fn render_png<'py>(&self, py: Python<'py>, dpi: f32) -> PyResult<Bound<'py, PyBytes>> {
+        let inner = self.inner.clone();
+        let png = py
+            .detach(move || {
+                let image = inner.render(dpi)?;
+                image.to_png().map_err(|e| Error::Pdf(e.to_string()))
+            })
+            .map_err(map_err)?;
+        Ok(PyBytes::new(py, &png))
+    }
+}
+
+#[pyclass(name = "StackedPage")]
+struct PyStackedPage {
+    stacked: Arc<StackedPage>,
+}
+
+#[pymethods]
+impl PyStackedPage {
+    #[getter]
+    fn has_pdf(&self) -> bool {
+        self.stacked.has_pdf()
+    }
+
+    #[getter]
+    fn width(&self) -> f64 {
+        self.stacked.width()
+    }
+
+    #[getter]
+    fn height(&self) -> f64 {
+        self.stacked.height()
+    }
+
+    #[getter]
+    fn bbox(&self) -> (f64, f64, f64, f64) {
+        let b = self.stacked.bbox();
+        (b.x0, b.top, b.x1, b.bottom)
+    }
+
+    fn __len__(&self) -> usize {
+        self.stacked.page.elements.len()
+    }
+
+    fn source_parts<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        if !self.stacked.has_pdf() {
+            return Ok(None);
+        }
+        let b = self.stacked.bbox();
+        Ok(Some(pack_source_parts_py(
+            py,
+            self.stacked.chars().unwrap_or(&[]),
+            self.stacked.page_chars().unwrap_or(&[]),
+            self.stacked.words().unwrap_or(&[]),
+            self.stacked.lines().unwrap_or(&[]),
+            self.stacked.rects().unwrap_or(&[]),
+            self.stacked.pictures().unwrap_or(&[]),
+            self.stacked.links().unwrap_or(&[]),
+            (b.x0, b.top, b.x1, b.bottom),
+        )?))
+    }
+
+    #[pyo3(signature = (dpi=144.0, *, area=None))]
+    fn render<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f32,
+        area: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<(Bound<'py, PyBytes>, usize, usize, &'static str)> {
+        let crop = match area {
+            Some(a) if !a.is_none() => Some(py_to_bbox(a)?),
+            _ => None,
+        };
+        let stacked = Arc::clone(&self.stacked);
+        let image = py
+            .detach(move || match crop {
+                Some(b) => stacked.render_area(b, dpi),
+                None => stacked.render(dpi),
+            })
+            .map_err(map_err)?;
+        let mode = match image.format {
+            pageful::PixelFormat::Gray => "L",
+            pageful::PixelFormat::Rgb => "RGB",
+            pageful::PixelFormat::Rgba => "RGBA",
+        };
+        Ok((
+            PyBytes::new(py, &image.data),
+            image.width,
+            image.height,
+            mode,
+        ))
+    }
+
+    #[pyo3(signature = (dpi=144.0, *, area=None))]
+    fn render_png<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f32,
+        area: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let crop = match area {
+            Some(a) if !a.is_none() => Some(py_to_bbox(a)?),
+            _ => None,
+        };
+        let stacked = Arc::clone(&self.stacked);
+        let png = py
+            .detach(move || {
+                let image = match crop {
+                    Some(b) => stacked.render_area(b, dpi)?,
+                    None => stacked.render(dpi)?,
+                };
+                image.to_png().map_err(|e| Error::Pdf(e.to_string()))
+            })
+            .map_err(map_err)?;
+        Ok(PyBytes::new(py, &png))
+    }
+
+    fn all_elements(&self, py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
+        self.stacked
+            .page
+            .elements
+            .iter()
+            .map(|el| element_to_py_dict(py, el))
+            .collect()
+    }
+
+    fn select_indices(&self, query: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+        let sel = resolve_selector(query)?;
+        self.stacked.page.select_indices(&sel).map_err(map_err)
+    }
+
+    fn to_page(&self) -> PyPage {
+        PyPage {
+            page: Arc::new(self.stacked.page.clone()),
+        }
+    }
+
+    fn locate(&self, bbox: &Bound<'_, PyAny>) -> PyResult<Vec<(PyPage, PyRegion, Option<usize>)>> {
+        let b = py_to_bbox(bbox)?;
+        Ok(self
+            .stacked
+            .locate(b)
+            .into_iter()
+            .map(flow_part_to_py)
+            .collect())
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (data, password="", words=false))]
 fn open_pdf(
@@ -908,6 +1436,9 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDocument>()?;
     m.add_class::<PyPage>()?;
     m.add_class::<PyRegion>()?;
+    m.add_class::<PyFlow>()?;
+    m.add_class::<PyFlowMatch>()?;
+    m.add_class::<PyStackedPage>()?;
     m.add_function(wrap_pyfunction!(open_pdf, m)?)?;
     m.add_function(wrap_pyfunction!(open_pdf_file, m)?)?;
     m.add_function(wrap_pyfunction!(parse_json, m)?)?;

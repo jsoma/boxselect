@@ -69,6 +69,454 @@ export class CompiledSelector {
 if (Symbol.dispose) CompiledSelector.prototype[Symbol.dispose] = CompiledSelector.prototype.free;
 
 /**
+ * Ordered sequence of page segments supporting cross-page queries, margins, and stacking.
+ */
+export class Flow {
+    static __wrap(ptr) {
+        const obj = Object.create(Flow.prototype);
+        obj.__wbg_ptr = ptr;
+        FlowFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        FlowFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_flow_free(ptr, 0);
+    }
+    /**
+     * @param {Page} page
+     * @returns {Flow}
+     */
+    concatPage(page) {
+        _assertClass(page, Page);
+        const ret = wasm.flow_concatPage(this.__wbg_ptr, page.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @param {Region} region
+     * @returns {Flow}
+     */
+    concatRegion(region) {
+        _assertClass(region, Region);
+        const ret = wasm.flow_concatRegion(this.__wbg_ptr, region.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @param {Flow} other
+     * @returns {Flow}
+     */
+    concat(other) {
+        _assertClass(other, Flow);
+        const ret = wasm.flow_concat(this.__wbg_ptr, other.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @param {BBoxInput} bbox
+     * @returns {Flow}
+     */
+    crop(bbox) {
+        const ret = wasm.flow_crop(this.__wbg_ptr, bbox);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @returns {Flow}
+     */
+    static empty() {
+        const ret = wasm.flow_empty();
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @param {string} query
+     * @param {string | null} [overlap]
+     * @returns {FlowMatch[]}
+     */
+    findAll(query, overlap) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(overlap) ? 0 : passStringToWasm0(overlap, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flow_findAll(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v3;
+    }
+    /**
+     * @param {string} query
+     * @param {string | null} [overlap]
+     * @returns {FlowMatch | undefined}
+     */
+    find(query, overlap) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(overlap) ? 0 : passStringToWasm0(overlap, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flow_find(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0 ? undefined : FlowMatch.__wrap(ret[0]);
+    }
+    /**
+     * @param {Page} page
+     * @returns {Flow}
+     */
+    static fromPage(page) {
+        _assertClass(page, Page);
+        const ret = wasm.flow_fromPage(page.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @param {Region} region
+     * @returns {Flow}
+     */
+    static fromRegion(region) {
+        _assertClass(region, Region);
+        const ret = wasm.flow_fromRegion(region.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
+     * @returns {number}
+     */
+    get length() {
+        const ret = wasm.flow_length(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @param {BBoxInput} bbox
+     * @returns {Region[]}
+     */
+    locate(bbox) {
+        const ret = wasm.flow_locate(this.__wbg_ptr, bbox);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {MarginsOptionsInput | null} [options]
+     * @returns {Flow}
+     */
+    margins(options) {
+        const ret = wasm.flow_margins(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @returns {Region[]}
+     */
+    get parts() {
+        const ret = wasm.flow_parts(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {StackedPage}
+     */
+    stack() {
+        const ret = wasm.flow_stack(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return StackedPage.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) Flow.prototype[Symbol.dispose] = Flow.prototype.free;
+
+/**
+ * Navigable match returned by `Flow.find()` / `PdfDocument.find()`, pinned to its physical page.
+ */
+export class FlowMatch {
+    static __wrap(ptr) {
+        const obj = Object.create(FlowMatch.prototype);
+        obj.__wbg_ptr = ptr;
+        FlowMatchFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        FlowMatchFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_flowmatch_free(ptr, 0);
+    }
+    /**
+     * @param {RegionOptionsInput | null} [options]
+     * @returns {Flow}
+     */
+    above(options) {
+        const ret = wasm.flowmatch_above(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @returns {any}
+     */
+    get attrs() {
+        const ret = wasm.flowmatch_attrs(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get bbox() {
+        const ret = wasm.flowmatch_bbox(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * @param {RegionOptionsInput | null} [options]
+     * @returns {Flow}
+     */
+    below(options) {
+        const ret = wasm.flowmatch_below(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @returns {boolean | undefined}
+     */
+    get bold() {
+        const ret = wasm.flowmatch_bold(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret !== 0;
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get color() {
+        const ret = wasm.flowmatch_color(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * @returns {number | undefined}
+     */
+    get confidence() {
+        const ret = wasm.flowmatch_confidence(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get direction() {
+        const ret = wasm.flowmatch_direction(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * @returns {boolean | undefined}
+     */
+    get filled() {
+        const ret = wasm.flowmatch_filled(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret !== 0;
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get font() {
+        const ret = wasm.flowmatch_font(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get index() {
+        const ret = wasm.flowmatch_index(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {boolean | undefined}
+     */
+    get italic() {
+        const ret = wasm.flowmatch_italic(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret !== 0;
+    }
+    /**
+     * @returns {string}
+     */
+    get kind() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.flowmatch_kind(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @param {RegionOptionsInput | null} [options]
+     * @returns {Region}
+     */
+    left(options) {
+        const ret = wasm.flowmatch_left(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Region.__wrap(ret[0]);
+    }
+    /**
+     * @returns {number | undefined}
+     */
+    get linewidth() {
+        const ret = wasm.flowmatch_linewidth(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * @returns {number | undefined}
+     */
+    get pageIndex() {
+        const ret = wasm.flowmatch_pageIndex(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * @returns {Page}
+     */
+    get page() {
+        const ret = wasm.flowmatch_page(this.__wbg_ptr);
+        return Page.__wrap(ret);
+    }
+    /**
+     * @param {number | null} [dpi]
+     * @returns {RenderedImage}
+     */
+    render(dpi) {
+        const ret = wasm.flowmatch_render(this.__wbg_ptr, !isLikeNone(dpi), isLikeNone(dpi) ? 0 : dpi);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RenderedImage.__wrap(ret[0]);
+    }
+    /**
+     * @param {RegionOptionsInput | null} [options]
+     * @returns {Region}
+     */
+    right(options) {
+        const ret = wasm.flowmatch_right(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Region.__wrap(ret[0]);
+    }
+    /**
+     * @returns {number}
+     */
+    get segmentIndex() {
+        const ret = wasm.flowmatch_segmentIndex(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number | undefined}
+     */
+    get size() {
+        const ret = wasm.flowmatch_size(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get source() {
+        const ret = wasm.flowmatch_source(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get strokeColor() {
+        const ret = wasm.flowmatch_strokeColor(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * @returns {boolean | undefined}
+     */
+    get stroked() {
+        const ret = wasm.flowmatch_stroked(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret !== 0;
+    }
+    /**
+     * @returns {string | undefined}
+     */
+    get text() {
+        const ret = wasm.flowmatch_text(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+}
+if (Symbol.dispose) FlowMatch.prototype[Symbol.dispose] = FlowMatch.prototype.free;
+
+/**
  * A matched element bound to its `Page` (and optional enclosing `Region` scope)
  * so callers can inspect the match and move directionally from it.
  */
@@ -515,6 +963,13 @@ export class Page {
         return v2;
     }
     /**
+     * @returns {Flow}
+     */
+    toFlow() {
+        const ret = wasm.page_toFlow(this.__wbg_ptr);
+        return Flow.__wrap(ret);
+    }
+    /**
      * @returns {number}
      */
     get width() {
@@ -558,6 +1013,89 @@ export class PdfDocument {
         wasm.pdfdocument_close(this.__wbg_ptr);
     }
     /**
+     * @param {BBoxInput} bbox
+     * @returns {Flow}
+     */
+    crop(bbox) {
+        const ret = wasm.pdfdocument_crop(this.__wbg_ptr, bbox);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @param {string} query
+     * @param {string | null} [overlap]
+     * @returns {FlowMatch[]}
+     */
+    findAll(query, overlap) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(overlap) ? 0 : passStringToWasm0(overlap, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.pdfdocument_findAll(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v3;
+    }
+    /**
+     * @param {string} query
+     * @param {string | null} [overlap]
+     * @returns {FlowMatch | undefined}
+     */
+    find(query, overlap) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(overlap) ? 0 : passStringToWasm0(overlap, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.pdfdocument_find(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0 ? undefined : FlowMatch.__wrap(ret[0]);
+    }
+    /**
+     * @param {BBoxInput} bbox
+     * @returns {Region[]}
+     */
+    locate(bbox) {
+        const ret = wasm.pdfdocument_locate(this.__wbg_ptr, bbox);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {MarginsOptionsInput | null} [options]
+     * @returns {Flow}
+     */
+    margins(options) {
+        const ret = wasm.pdfdocument_margins(this.__wbg_ptr, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
      * @returns {number}
      */
     get pageCount() {
@@ -577,6 +1115,40 @@ export class PdfDocument {
             throw takeFromExternrefTable0(ret[1]);
         }
         return Page.__wrap(ret[0]);
+    }
+    /**
+     * @param {number | null} [start]
+     * @param {number | null} [end]
+     * @returns {Flow}
+     */
+    pages(start, end) {
+        const ret = wasm.pdfdocument_pages(this.__wbg_ptr, !isLikeNone(start), isLikeNone(start) ? 0 : start, !isLikeNone(end), isLikeNone(end) ? 0 : end);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Flow.__wrap(ret[0]);
+    }
+    /**
+     * @returns {Region[]}
+     */
+    get parts() {
+        const ret = wasm.pdfdocument_parts(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {StackedPage}
+     */
+    stack() {
+        const ret = wasm.pdfdocument_stack(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return StackedPage.__wrap(ret[0]);
     }
 }
 if (Symbol.dispose) PdfDocument.prototype[Symbol.dispose] = PdfDocument.prototype.free;
@@ -703,6 +1275,13 @@ export class Region {
         return ret[0] === 0 ? undefined : Match.__wrap(ret[0]);
     }
     /**
+     * @returns {Page}
+     */
+    get page() {
+        const ret = wasm.region_page(this.__wbg_ptr);
+        return Page.__wrap(ret);
+    }
+    /**
      * @param {number | null} [dpi]
      * @returns {RenderedImage}
      */
@@ -744,6 +1323,13 @@ export class Region {
     get sourceIdx() {
         const ret = wasm.region_sourceIdx(this.__wbg_ptr);
         return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * @returns {Flow}
+     */
+    toFlow() {
+        const ret = wasm.region_toFlow(this.__wbg_ptr);
+        return Flow.__wrap(ret);
     }
 }
 if (Symbol.dispose) Region.prototype[Symbol.dispose] = Region.prototype.free;
@@ -802,6 +1388,181 @@ export class RenderedImage {
     }
 }
 if (Symbol.dispose) RenderedImage.prototype[Symbol.dispose] = RenderedImage.prototype.free;
+
+/**
+ * Virtual page formed by stacking every segment of a `Flow` vertically.
+ */
+export class StackedPage {
+    static __wrap(ptr) {
+        const obj = Object.create(StackedPage.prototype);
+        obj.__wbg_ptr = ptr;
+        StackedPageFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        StackedPageFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_stackedpage_free(ptr, 0);
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get bbox() {
+        const ret = wasm.stackedpage_bbox(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * @param {string} query
+     * @returns {Match[]}
+     */
+    findAll(query) {
+        const ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.stackedpage_findAll(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
+     * @param {string} query
+     * @returns {Match | undefined}
+     */
+    find(query) {
+        const ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.stackedpage_find(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0 ? undefined : Match.__wrap(ret[0]);
+    }
+    /**
+     * @returns {number}
+     */
+    get height() {
+        const ret = wasm.stackedpage_height(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {PdfLine[] | undefined}
+     */
+    get lines() {
+        const ret = wasm.stackedpage_lines(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {PdfLink[] | undefined}
+     */
+    get links() {
+        const ret = wasm.stackedpage_links(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {BBoxInput} bbox
+     * @returns {Region[]}
+     */
+    locate(bbox) {
+        const ret = wasm.stackedpage_locate(this.__wbg_ptr, bbox);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {PdfPicture[] | undefined}
+     */
+    get pictures() {
+        const ret = wasm.stackedpage_pictures(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {PdfRect[] | undefined}
+     */
+    get rects() {
+        const ret = wasm.stackedpage_rects(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {BBoxInput} bbox
+     * @param {number | null} [dpi]
+     * @returns {RenderedImage}
+     */
+    renderArea(bbox, dpi) {
+        const ret = wasm.stackedpage_renderArea(this.__wbg_ptr, bbox, !isLikeNone(dpi), isLikeNone(dpi) ? 0 : dpi);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RenderedImage.__wrap(ret[0]);
+    }
+    /**
+     * @param {number | null} [dpi]
+     * @returns {RenderedImage}
+     */
+    render(dpi) {
+        const ret = wasm.stackedpage_render(this.__wbg_ptr, !isLikeNone(dpi), isLikeNone(dpi) ? 0 : dpi);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RenderedImage.__wrap(ret[0]);
+    }
+    /**
+     * @param {string} query
+     * @returns {Uint32Array}
+     */
+    selectIndices(query) {
+        const ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.stackedpage_selectIndices(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
+     * @returns {number}
+     */
+    get width() {
+        const ret = wasm.stackedpage_width(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {PdfWord[] | undefined}
+     */
+    get words() {
+        const ret = wasm.stackedpage_words(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) StackedPage.prototype[Symbol.dispose] = StackedPage.prototype.free;
 
 /**
  * Opt-in font-name style helper for JS adapters (`pdf.js`, etc.).
@@ -1007,6 +1768,10 @@ function __wbg_get_imports() {
             const ret = Object.entries(arg0);
             return ret;
         },
+        __wbg_flowmatch_new: function(arg0) {
+            const ret = FlowMatch.__wrap(arg0);
+            return ret;
+        },
         __wbg_get_2080c49015e35254: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
@@ -1141,6 +1906,10 @@ function __wbg_get_imports() {
         __wbg_prototypesetcall_a366c038a3918afa: function(arg0, arg1, arg2) {
             Float64Array.prototype.set.call(getArrayF64FromWasm0(arg0, arg1), arg2);
         },
+        __wbg_region_new: function(arg0) {
+            const ret = Region.__wrap(arg0);
+            return ret;
+        },
         __wbg_set_2793479888329cb6: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = Reflect.set(arg0, arg1, arg2);
             return ret;
@@ -1197,6 +1966,12 @@ function __wbg_get_imports() {
 const CompiledSelectorFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_compiledselector_free(ptr, 1));
+const FlowFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_flow_free(ptr, 1));
+const FlowMatchFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_flowmatch_free(ptr, 1));
 const MatchFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_match_free(ptr, 1));
@@ -1212,11 +1987,20 @@ const RegionFinalization = (typeof FinalizationRegistry === 'undefined')
 const RenderedImageFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_renderedimage_free(ptr, 1));
+const StackedPageFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_stackedpage_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
     return idx;
+}
+
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
 }
 
 function debugString(val) {

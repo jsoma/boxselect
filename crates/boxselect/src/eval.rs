@@ -82,7 +82,7 @@ pub(crate) fn select_indices_in_scope_unchecked(
     Ok(out)
 }
 
-fn eval_branch(
+pub(crate) fn eval_branch(
     branch: &Branch,
     all_elements: &[Element],
     scope: &[usize],
@@ -92,11 +92,11 @@ fn eval_branch(
     Ok(scored.into_iter().map(|(idx, _)| idx).collect())
 }
 
-fn has_ocr_pseudo(compound: &Compound) -> bool {
+pub(crate) fn has_ocr_pseudo(compound: &Compound) -> bool {
     compound.pseudos().any(|p| matches!(p, Pseudo::Ocr { .. }))
 }
 
-fn has_reordering_slice(compound: &Compound) -> bool {
+pub(crate) fn has_reordering_slice(compound: &Compound) -> bool {
     compound
         .pseudos()
         .any(|p| matches!(p, Pseudo::Slice { step: Some(st), .. } if *st < 0))
@@ -182,14 +182,14 @@ fn eval_steps(
 }
 
 #[derive(Clone, Debug)]
-enum ComputedAgg {
+pub(crate) enum ComputedAgg {
     Bool(bool),
     Number(f64),
     String(String),
     Color([u8; 3]),
 }
 
-fn is_origin_coord_field(name: &str) -> bool {
+pub(crate) fn is_origin_coord_field(name: &str) -> bool {
     matches!(
         canonical_field_name(name).as_ref(),
         "x0" | "x1" | "top" | "bottom"
@@ -199,7 +199,7 @@ fn is_origin_coord_field(name: &str) -> bool {
 /// Shared page-wide reference text height: median positive height of all valid `Kind::Text`
 /// boxes in `all_elements`, falling back to [`DEFAULT_REF_TEXT_HEIGHT`] (`12.0`) when the page
 /// contains no positive-height text elements.
-fn shared_ref_text_height(all_elements: &[Element]) -> f64 {
+pub(crate) fn shared_ref_text_height(all_elements: &[Element]) -> f64 {
     let mut heights: Vec<f64> = all_elements
         .iter()
         .filter_map(|el| {
@@ -566,7 +566,7 @@ fn eval_compound_with_pool(
     Ok(scored)
 }
 
-fn apply_python_slice<T: Copy>(
+pub(crate) fn apply_python_slice<T: Copy>(
     items: &[T],
     start: Option<isize>,
     stop: Option<isize>,
@@ -622,7 +622,7 @@ fn apply_python_slice<T: Copy>(
     out
 }
 
-fn resolve_bool_field(el: &Element, field: &str) -> Option<bool> {
+pub(crate) fn resolve_bool_field(el: &Element, field: &str) -> Option<bool> {
     match canonical_field_name(field).as_ref() {
         "bold" => el.bold,
         "italic" => el.italic,
@@ -722,12 +722,21 @@ fn compute_aggregate(
     pool: &[usize],
     all_elements: &[Element],
 ) -> Result<Option<ComputedAgg>, Error> {
+    let refs: Vec<&Element> = pool.iter().map(|&idx| &all_elements[idx]).collect();
+    compute_aggregate_refs(attr_name, expr, &refs)
+}
+
+pub(crate) fn compute_aggregate_refs(
+    attr_name: &str,
+    expr: &AggregateExpr,
+    items: &[&Element],
+) -> Result<Option<ComputedAgg>, Error> {
     match &expr.func {
         AggregateFunc::ClosestColor(target_str) => {
             let target = parse_color(target_str)?;
             let mut best: Option<(f64, [u8; 3])> = None;
-            for &idx in pool {
-                if let Some(FieldVal::Color(rgb)) = get_field(&all_elements[idx], attr_name) {
+            for &el in items {
+                if let Some(FieldVal::Color(rgb)) = get_field(el, attr_name) {
                     let d = delta_e(rgb, target);
                     if best.map(|(bd, _)| d < bd).unwrap_or(true) {
                         best = Some((d, rgb));
@@ -738,8 +747,8 @@ fn compute_aggregate(
         }
         AggregateFunc::Mode => {
             let mut counts: HashMap<ModeKey<'_>, (usize, usize, ComputedAgg)> = HashMap::new();
-            for (pos, &idx) in pool.iter().enumerate() {
-                match get_field(&all_elements[idx], attr_name) {
+            for (pos, &el) in items.iter().enumerate() {
+                match get_field(el, attr_name) {
                     Some(FieldVal::Bool(b)) => {
                         counts
                             .entry(ModeKey::Bool(b))
@@ -780,8 +789,8 @@ fn compute_aggregate(
 
     let mut nums: Vec<f64> = Vec::new();
     let mut strs: Vec<&str> = Vec::new();
-    for &idx in pool {
-        match get_field(&all_elements[idx], attr_name) {
+    for &el in items {
+        match get_field(el, attr_name) {
             Some(FieldVal::Number(n)) if n.is_finite() => nums.push(n),
             Some(FieldVal::String(s)) if !s.is_empty() => strs.push(s),
             _ => {}
@@ -876,7 +885,7 @@ fn match_string_op_raw(lhs: &str, op: AttrOp, rhs: &str) -> bool {
     }
 }
 
-fn match_attribute(
+pub(crate) fn match_attribute(
     el: &Element,
     filter: &AttrFilter,
     agg: Option<&ComputedAgg>,

@@ -17,6 +17,14 @@ pub struct FontStyle {
 
 /// Strip a leading `/` (raw PDF name) and 6-letter PDF subset prefix like
 /// `ABCDEF+Arial-BoldMT` -> `Arial-BoldMT`.
+#[cfg(feature = "pdf")]
+pub fn strip_subset_prefix(font_name: &str) -> &str {
+    pageful::without_subset_prefix(font_name)
+}
+
+/// Strip a leading `/` (raw PDF name) and 6-letter PDF subset prefix like
+/// `ABCDEF+Arial-BoldMT` -> `Arial-BoldMT`.
+#[cfg(not(feature = "pdf"))]
 pub fn strip_subset_prefix(font_name: &str) -> &str {
     let trimmed = font_name.trim().trim_start_matches('/');
     if let Some((prefix, rest)) = trimmed.split_once('+') {
@@ -27,6 +35,18 @@ pub fn strip_subset_prefix(font_name: &str) -> &str {
     trimmed
 }
 
+/// Infer `(bold, italic)` from a PDF font name via [`pageful::font_style`].
+///
+/// Returns `None` for opaque or synthetic IDs so adapters do not falsely mark unknown fonts
+/// as regular weight. Non-opaque names without recognized style tokens default to
+/// `Some(false)`.
+#[cfg(feature = "pdf")]
+pub fn infer_style_from_font(font_name: &str) -> FontStyle {
+    let (bold, italic) = pageful::font_style(font_name);
+    FontStyle { bold, italic }
+}
+
+#[cfg(not(feature = "pdf"))]
 fn is_opaque_clean(clean: &str) -> bool {
     if clean.is_empty() {
         return true;
@@ -75,6 +95,7 @@ fn is_opaque_clean(clean: &str) -> bool {
     false
 }
 
+#[cfg(not(feature = "pdf"))]
 fn strip_vendor_suffixes(mut s: &str) -> &str {
     loop {
         let next = s
@@ -93,6 +114,7 @@ fn strip_vendor_suffixes(mut s: &str) -> &str {
     }
 }
 
+#[cfg(not(feature = "pdf"))]
 fn split_camel_tokens(part: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = part.chars().collect();
@@ -126,6 +148,7 @@ fn split_camel_tokens(part: &str) -> Vec<String> {
     tokens
 }
 
+#[cfg(not(feature = "pdf"))]
 fn classify_style_tokens(tokens: &[String], has_separator: bool) -> (bool, bool) {
     let mut bold = false;
     let mut italic = false;
@@ -169,6 +192,7 @@ fn classify_style_tokens(tokens: &[String], has_separator: bool) -> (bool, bool)
 /// Returns `None` for opaque or synthetic IDs so adapters do not falsely mark unknown fonts
 /// as regular weight. Non-opaque names without recognized style tokens default to
 /// `Some(false)`.
+#[cfg(not(feature = "pdf"))]
 pub fn infer_style_from_font(font_name: &str) -> FontStyle {
     let clean = strip_subset_prefix(font_name);
     if is_opaque_clean(clean) {
@@ -344,6 +368,14 @@ mod tests {
         );
         assert_eq!(
             infer_style_from_font("CIDFont+F1"),
+            FontStyle {
+                bold: None,
+                italic: None,
+            }
+        );
+        #[cfg(feature = "pdf")]
+        assert_eq!(
+            infer_style_from_font("TTE1ED4B98t00"),
             FontStyle {
                 bold: None,
                 italic: None,

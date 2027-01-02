@@ -15,13 +15,12 @@ use crate::color::parse_color;
 use crate::error::Error;
 use crate::geometry::{color_from_numeric_seq, BBox, Dir, Element, Kind, Value};
 use crate::region::{Match, Page};
-use crate::style::infer_style_from_font;
 
 fn map_pageful_err(err: pageful::Error) -> Error {
     match err {
         pageful::Error::IndexOutOfRange(msg) => Error::IndexOutOfRange(msg),
         pageful::Error::InvalidArgument(msg) => Error::InvalidArgument(msg),
-        pageful::Error::Pdf(msg) => Error::Pdf(msg),
+        pageful::Error::Pdf(err) => Error::Pdf(err.to_string()),
         pageful::Error::Io(err) => Error::Pdf(err.to_string()),
         pageful::Error::NoPdfSource => Error::Pdf("page has no PDF source to render".into()),
         other => Error::Pdf(other.to_string()),
@@ -101,17 +100,6 @@ pub fn pageful_to_elements(page: &pageful::Page, single_words: bool) -> Vec<Elem
         let Ok(bbox) = BBox::new(w.x0, w.top, w.x1, w.bottom) else {
             continue;
         };
-        let mut bold = w.bold;
-        let mut italic = w.italic;
-        if (bold.is_none() || italic.is_none()) && w.font.is_some() {
-            let inferred = infer_style_from_font(w.font.as_deref().unwrap_or_default());
-            if bold.is_none() {
-                bold = inferred.bold;
-            }
-            if italic.is_none() {
-                italic = inferred.italic;
-            }
-        }
         let mut attrs = BTreeMap::new();
         attrs.insert("underline".to_string(), Value::Bool(w.underline));
         attrs.insert("strike".to_string(), Value::Bool(w.strike));
@@ -124,8 +112,8 @@ pub fn pageful_to_elements(page: &pageful::Page, single_words: bool) -> Vec<Elem
             text: Some(w.text.clone()),
             font: w.font.clone(),
             size: w.size,
-            bold,
-            italic,
+            bold: w.bold,
+            italic: w.italic,
             color: w.color.as_ref().and_then(color_from_pageful),
             stroke_color: None,
             filled: None,

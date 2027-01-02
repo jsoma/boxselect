@@ -21,7 +21,12 @@ from boxselect._core import (
 )
 
 __all__ = [
+    "Char",
+    "Document",
+    "Line",
+    "Rect",
     "Region",
+    "Word",
     "InvalidArgumentError",
     "InvalidBBoxError",
     "InvalidBooleanError",
@@ -38,6 +43,7 @@ __all__ = [
     "from_pymupdf",
     "infer_style_from_font",
     "ocr_score",
+    "open",
     "parse",
     "referenced_fields",
     "select_indices",
@@ -265,6 +271,14 @@ class Match:
     def right(self, **kwargs: Any) -> Region:
         return self.direction_region("right", **kwargs)
 
+    def render(self, dpi: float = 144.0) -> Any:
+        """Render this match's bounding box at *dpi* pixels per inch (requires a PDF-backed page)."""
+        return self._page.render(dpi, area=self.bbox)
+
+    def render_png(self, dpi: float = 144.0) -> bytes:
+        """Render this match's bounding box as PNG bytes at *dpi* pixels per inch."""
+        return self._page.render_png(dpi, area=self.bbox)
+
 
 class Region:
     """Directional region view backed by Rust, supporting ``.expand()``, ``.find()``, and ``.find_all()``."""
@@ -342,6 +356,14 @@ class Region:
         )
         return Region(res, self._page) if res is not None else None
 
+    def render(self, dpi: float = 144.0) -> Any:
+        """Render this region's bounding box at *dpi* pixels per inch (requires a PDF-backed page)."""
+        return self._page.render(dpi, area=self.bbox)
+
+    def render_png(self, dpi: float = 144.0) -> bytes:
+        """Render this region's bounding box as PNG bytes at *dpi* pixels per inch."""
+        return self._page.render_png(dpi, area=self.bbox)
+
 
 class Page:
     """Stateful page holding positioned elements in Rust memory for repeated queries and directional regions.
@@ -363,6 +385,25 @@ class Page:
     ) -> None:
         self._inner = _core.Page(elements, width=width, height=height)
         self.original = original
+        self._source_parts_cache: Optional[tuple] = None
+
+    @classmethod
+    def _from_core(cls, inner: Any, *, original: Any = None) -> Page:
+        obj = cls.__new__(cls)
+        obj._inner = inner
+        obj.original = original
+        obj._source_parts_cache = None
+        return obj
+
+    def _source_parts(self) -> Optional[tuple]:
+        if not self._inner.has_pdf:
+            return None
+        if self._source_parts_cache is None:
+            raw = self._inner.source_parts()
+            if raw is None:
+                return None
+            self._source_parts_cache = _unpack_source_parts(raw)
+        return self._source_parts_cache
 
     @property
     def width(self) -> float:
@@ -371,6 +412,66 @@ class Page:
     @property
     def height(self) -> float:
         return self._inner.height
+
+    @property
+    def bbox(self) -> Tuple[float, float, float, float]:
+        parts = self._source_parts()
+        if parts is not None:
+            return parts[4]
+        return (0.0, 0.0, self.width, self.height)
+
+    @property
+    def chars(self) -> Optional[Tuple[Char, ...]]:
+        """Individual letters on a PDF-backed page, or ``None`` for element-only pages."""
+        parts = self._source_parts()
+        return None if parts is None else parts[0]
+
+    @property
+    def words(self) -> Optional[Tuple[Word, ...]]:
+        """Single unjoined words on a PDF-backed page (for table finders such as ``madder``), or ``None``."""
+        parts = self._source_parts()
+        return None if parts is None else parts[1]
+
+    @property
+    def lines(self) -> Optional[Tuple[Line, ...]]:
+        """Drawn lines on a PDF-backed page, or ``None`` for element-only pages."""
+        parts = self._source_parts()
+        return None if parts is None else parts[2]
+
+    @property
+    def rects(self) -> Optional[Tuple[Rect, ...]]:
+        """Drawn rectangles on a PDF-backed page, or ``None`` for element-only pages."""
+        parts = self._source_parts()
+        return None if parts is None else parts[3]
+
+    def render(
+        self,
+        dpi: float = 144.0,
+        *,
+        area: Optional[Union[Sequence[float], Dict[str, float]]] = None,
+    ) -> Any:
+        """Render the page (or *area*) at *dpi* pixels per inch.
+
+        Returns a Pillow ``Image`` when Pillow is installed, or a typed ``memoryview`` of shape
+        ``(height, width, channels)`` otherwise.
+        """
+        area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
+        data, width, height, mode = self._inner.render(float(dpi), area=area_arg)
+        try:
+            from PIL import Image
+        except ImportError:
+            return memoryview(data).cast("B", (height, width, len(mode)))
+        return Image.frombytes(mode, (width, height), data)
+
+    def render_png(
+        self,
+        dpi: float = 144.0,
+        *,
+        area: Optional[Union[Sequence[float], Dict[str, float]]] = None,
+    ) -> bytes:
+        """Render the page (or *area*) as PNG bytes at *dpi* pixels per inch."""
+        area_arg = None if area is None else (area if isinstance(area, dict) else list(area))
+        return bytes(self._inner.render_png(float(dpi), area=area_arg))
 
     @property
     def elements(self) -> List[Dict[str, Any]]:
@@ -427,3 +528,4 @@ class Page:
 
 
 from boxselect.adapters import from_madder, from_pdfplumber, from_pymupdf  # noqa: E402  (adapters needs Page)
+from boxselect.pdf import Char, Document, Line, Rect, Word, _unpack_source_parts, open  # noqa: E402, A004

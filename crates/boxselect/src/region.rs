@@ -492,6 +492,8 @@ pub struct Page {
     pub elements: Vec<Element>,
     pub width: f64,
     pub height: f64,
+    #[cfg(feature = "pdf")]
+    pub(crate) source: Option<Arc<pageful::Page>>,
 }
 
 impl Page {
@@ -527,6 +529,8 @@ impl Page {
             elements,
             width: w,
             height: h,
+            #[cfg(feature = "pdf")]
+            source: None,
         })
     }
 

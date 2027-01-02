@@ -1,0 +1,254 @@
+"""Open a PDF directly with boxselect's built-in pageful reader."""
+
+from __future__ import annotations
+
+import builtins
+from dataclasses import dataclass
+import os
+from typing import Any, Iterator, Optional, Tuple, Union
+
+from boxselect import _core
+
+BBox = Tuple[float, float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Char:
+    """A single letter on a PDF page, measured from top-left in points."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+    text: str
+
+    @property
+    def kind(self) -> str:
+        return "char"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+
+@dataclass(frozen=True, slots=True)
+class Word:
+    """A single unjoined word on a PDF page (kept intact for downstream consumers like madder)."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+    text: str
+    chars: Tuple[Char, ...] = ()
+    font: Optional[str] = None
+    size: Optional[float] = None
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
+    color: Any = None
+    is_ocr: bool = False
+    split_left: bool = False
+    direction: Optional[str] = None
+    underline: bool = False
+    strike: bool = False
+    highlight: bool = False
+
+    @property
+    def kind(self) -> str:
+        return "text"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+    @property
+    def source(self) -> str:
+        return "ocr" if self.is_ocr else "native"
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """A drawn line segment on a PDF page."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+    linewidth: float = 1.0
+    stroked: bool = True
+    stroke_color: Any = None
+    source: str = "line"
+
+    @property
+    def kind(self) -> str:
+        return "line"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+
+@dataclass(frozen=True, slots=True)
+class Rect:
+    """A drawn rectangle on a PDF page."""
+
+    x0: float
+    top: float
+    x1: float
+    bottom: float
+    linewidth: float = 0.0
+    stroked: bool = False
+    filled: bool = False
+    stroke_color: Any = None
+    fill_color: Any = None
+
+    @property
+    def kind(self) -> str:
+        return "rect"
+
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        return self.bottom - self.top
+
+    @property
+    def bbox(self) -> BBox:
+        return (self.x0, self.top, self.x1, self.bottom)
+
+
+def _unpack_source_parts(
+    parts: tuple,
+) -> Tuple[Tuple[Char, ...], Tuple[Word, ...], Tuple[Line, ...], Tuple[Rect, ...], BBox]:
+    raw_chars, page_char_ids, raw_words, raw_lines, raw_rects, bbox = parts
+    letters = [Char(*c) for c in raw_chars]
+    chars = tuple(letters[i] for i in page_char_ids)
+    words = tuple(
+        Word(
+            *box,
+            chars=tuple(letters[i] for i in char_ids),
+            font=font,
+            size=size,
+            bold=bold,
+            italic=italic,
+            color=color,
+            is_ocr=is_ocr,
+            split_left=split_left,
+            direction=direction,
+            underline=underline,
+            strike=strike,
+            highlight=highlight,
+        )
+        for box, char_ids, (
+            font,
+            size,
+            bold,
+            italic,
+            color,
+            is_ocr,
+            split_left,
+            direction,
+            underline,
+            strike,
+            highlight,
+        ) in raw_words
+    )
+    lines = tuple(Line(*line) for line in raw_lines)
+    rects = tuple(
+        Rect(
+            *box,
+            linewidth=linewidth,
+            stroked=stroked,
+            filled=filled,
+            stroke_color=stroke,
+            fill_color=fill,
+        )
+        for box, linewidth, stroked, filled, (stroke, fill) in raw_rects
+    )
+    return chars, words, lines, rects, bbox
+
+
+class Document:
+    """A PDF opened with :func:`boxselect.open`.
+
+    Supports ``len(pdf)``, ``pdf[0]``, ``pdf[-1]``, ``pdf.page(0)``, ``for page in pdf``,
+    and context-manager use (``with boxselect.open(...) as pdf:``).
+    """
+
+    def __init__(self, doc: Any) -> None:
+        self._doc = doc
+
+    def __len__(self) -> int:
+        return len(self._doc)
+
+    def __getitem__(self, index: int) -> Any:
+        return self.page(index)
+
+    def __iter__(self) -> Iterator[Any]:
+        return (self.page(i) for i in range(len(self)))
+
+    def __enter__(self) -> Document:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+    def page(self, index: int) -> Any:
+        """Return page *index* (0-based; negative indices count from the end) as a :class:`boxselect.Page`."""
+        from boxselect import Page
+
+        count = len(self)
+        if not -count <= index < count:
+            raise IndexError(f"no page {index}: the PDF has {count} pages")
+        inner = self._doc.page(index % count)
+        return Page._from_core(inner)
+
+    def __repr__(self) -> str:
+        n = len(self)
+        return f"<boxselect.Document with {n} page{'' if n == 1 else 's'}>"
+
+
+def open(  # noqa: A001
+    source: Union[str, "os.PathLike[str]", bytes, bytearray, memoryview],
+    *,
+    password: str = "",
+    words: bool = False,
+) -> Document:
+    """Open a PDF from a file path or in-memory bytes using boxselect's built-in PDF reader.
+
+    Pass ``password`` to open an encrypted PDF. By default, adjacent words on a line are
+    joined into phrases for selector queries (while single words stay available on
+    ``page.words``); pass ``words=True`` to keep single words as the ``text`` elements too.
+    """
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        data = bytes(source)
+    else:
+        with builtins.open(os.fspath(source), "rb") as f:
+            data = f.read()
+    return Document(_core.open_pdf(data, password, bool(words)))

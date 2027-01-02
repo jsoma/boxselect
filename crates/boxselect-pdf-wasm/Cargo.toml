@@ -1,0 +1,17 @@
+[package]
+name = "boxselect-pdf-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Lazy-loaded WebAssembly PDF reader for boxselect (powered by pageful)."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pageful = { version = "0.1.0", path = "../../../pageful", default-features = false, features = ["pdf"] }
+serde_json = "1"

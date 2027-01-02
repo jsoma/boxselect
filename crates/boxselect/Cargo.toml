@@ -15,11 +15,13 @@ include = ["src/**", "tests/**", "Cargo.toml", "LICENSE"]
 [features]
 default = []
 serde = ["dep:serde"]
+pdf = ["dep:pageful", "pageful/pdf"]
 
 [dependencies]
 regex = "1"
 unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"], optional = true }
+pageful = { version = "0.1.0", path = "../../../pageful", default-features = false, optional = true }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

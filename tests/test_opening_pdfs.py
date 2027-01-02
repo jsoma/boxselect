@@ -49,13 +49,15 @@ def test_regions_and_matches_know_their_page():
 
 
 def _open(reader):
+    if reader == "boxselect":
+        return boxselect.open(SAMPLE.with_suffix(".pdf"))[0]
     if reader == "pymupdf":
         return boxselect.from_pymupdf(pymupdf.open(SAMPLE.with_suffix(".pdf"))[0])
     pdfplumber = pytest.importorskip("pdfplumber")
     return boxselect.from_pdfplumber(pdfplumber.open(SAMPLE.with_suffix(".pdf")).pages[0])
 
 
-@pytest.mark.parametrize("reader", ["pymupdf", "pdfplumber"])
+@pytest.mark.parametrize("reader", ["boxselect", "pymupdf", "pdfplumber"])
 def test_matches_the_sample_page(reader):
     sample = json.loads(SAMPLE.with_suffix(".json").read_text())
     expected = sample["elements"] if isinstance(sample, dict) else sample
@@ -68,7 +70,7 @@ def test_matches_the_sample_page(reader):
             assert box == pytest.approx(expected_box, abs=3)
 
 
-@pytest.mark.parametrize("reader", ["pymupdf", "pdfplumber"])
+@pytest.mark.parametrize("reader", ["boxselect", "pymupdf", "pdfplumber"])
 def test_readme_queries(reader):
     page = _open(reader)
     assert page.find('text[color~=red]:starts-with("INS-")').text == "INS-J4C0BR115"
@@ -104,3 +106,43 @@ def test_small_print_keeps_its_spaces(tmp_path):
     pdf_page.insert_text((30, 50), "must appear on all invoices", fontsize=5)
     page = boxselect.from_pdfplumber(_plumber_page(pdf_page, tmp_path))
     assert [m.text for m in page.find_all("text")] == ["must appear on all invoices"]
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_boxselect_open_follows_rotation_and_renders(tmp_path, rotation):
+    pdf_page = _pdf_page(rotation)
+    out = tmp_path / f"rot_{rotation}.pdf"
+    pdf_page.parent.save(out)
+
+    page = boxselect.open(out)[0]
+    shown = pymupdf.Rect(20, 20, 280, 120) * pdf_page.rotation_matrix
+    assert page.find("rect").bbox == pytest.approx(tuple(shown), abs=1.0)
+    assert (page.width, page.height) == pytest.approx((pdf_page.rect.width, pdf_page.rect.height))
+
+    png = page.render_png(72)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    label = page.find('text:contains("Plant")')
+    assert label is not None
+    assert label.render_png(72).startswith(b"\x89PNG\r\n\x1a\n")
+    assert label.below().render_png(72).startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_boxselect_open_decorations_and_vertical_text(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page(width=300, height=200)
+    p.insert_text((20, 40), "Underlined item", fontsize=12)
+    p.draw_line((20, 42), (110, 42), color=(0, 0, 0), width=0.5)
+    p.insert_text((20, 70), "Struck item", fontsize=12)
+    p.draw_line((20, 65), (95, 65), color=(0, 0, 0), width=0.5)
+    p.draw_rect((18, 86, 120, 104), color=None, fill=(1, 1, 0))
+    p.insert_text((20, 100), "Marked item", fontsize=12)
+    p.insert_text((220, 160), "Sideways label", fontsize=12, rotate=90)
+    pdf_path = tmp_path / "styles.pdf"
+    doc.save(pdf_path)
+
+    page = boxselect.open(pdf_path)[0]
+    assert [m.text for m in page.find_all("text:underlined")] == ["Underlined item"]
+    assert [m.text for m in page.find_all("text:strikethrough")] == ["Struck item"]
+    assert [m.text for m in page.find_all("text:highlighted")] == ["Marked item"]
+    assert [m.text for m in page.find_all("text[direction=vertical]")] == ["Sideways label"]
+

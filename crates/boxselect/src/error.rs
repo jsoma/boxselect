@@ -16,6 +16,8 @@ pub enum Error {
     InvalidRegex { pattern: String, detail: String },
     UnsupportedRegexFeature { pattern: String, detail: String },
     InvalidArgument(String),
+    Pdf(String),
+    IndexOutOfRange(String),
 }
 
 impl Error {
@@ -29,6 +31,8 @@ impl Error {
             Error::InvalidRegex { .. } => "invalid_regex",
             Error::UnsupportedRegexFeature { .. } => "unsupported_regex_feature",
             Error::InvalidArgument(_) => "invalid_argument",
+            Error::Pdf(_) => "pdf_error",
+            Error::IndexOutOfRange(_) => "index_out_of_range",
         }
     }
 }
@@ -52,6 +56,8 @@ impl fmt::Display for Error {
                 write!(f, "unsupported regex feature in {pattern:?}: {detail}")
             }
             Error::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
+            Error::Pdf(msg) => write!(f, "{msg}"),
+            Error::IndexOutOfRange(msg) => write!(f, "{msg}"),
         }
     }
 }

@@ -14,6 +14,8 @@ pub mod eval;
 pub mod fuzzy;
 pub mod geometry;
 pub mod parser;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 pub mod region;
 pub mod style;
 
@@ -31,6 +33,13 @@ pub use geometry::{color_from_numeric_seq, BBox, Dir, Element, Kind, Overlap, Va
 pub use parser::{
     compile_regex, detect_unsupported_regex_feature, parse_selector, DEFAULT_NEAR_DISTANCE,
     MAX_PARSE_DEPTH,
+};
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+pub use pdf::{open, open_with_password};
+#[cfg(feature = "pdf")]
+pub use pdf::{
+    open_bytes, open_bytes_with_password, page_from_pageful, page_from_pageful_with_words,
+    pageful_to_elements, pageful_to_elements_with_words, OpenOptions, PdfDocument,
 };
 pub use region::{CrossSize, Direction, EdgeInclusivity, Match, Page, Region, RegionOptions};
 pub use style::{infer_style_from_font, is_opaque_font_name, strip_subset_prefix, FontStyle};

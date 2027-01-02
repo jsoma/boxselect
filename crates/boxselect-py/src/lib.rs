@@ -7,12 +7,12 @@ use std::sync::Arc;
 use boxselect::{
     color_from_numeric_seq, format_hex, infer_style_from_font as core_infer_style,
     ocr_score as core_ocr_score, parse_color, BBox, CrossSize, Dir, Direction, Element, Error,
-    Kind, Overlap, Page, Region, RegionOptions, Selector, Value,
+    Kind, OpenOptions, Overlap, Page, PdfDocument, Region, RegionOptions, Selector, Value,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::exceptions::{PyException, PyIndexError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PySequence};
+use pyo3::types::{PyAny, PyBool, PyByteArray, PyBytes, PyDict, PySequence, PyTuple};
 
 create_exception!(_core, SelectorError, PyException);
 create_exception!(_core, SelectorParseError, SelectorError);
@@ -38,6 +38,8 @@ fn map_err(err: Error) -> PyErr {
         Error::InvalidColor(m) => InvalidColorError::new_err(m),
         Error::InvalidBBox(m) => InvalidBBoxError::new_err(m),
         Error::InvalidArgument(m) => InvalidArgumentError::new_err(m),
+        Error::IndexOutOfRange(m) => PyIndexError::new_err(m),
+        Error::Pdf(m) => PyValueError::new_err(m),
         other => PyValueError::new_err(other.to_string()),
     }
 }
@@ -434,6 +436,50 @@ impl PyRegion {
     }
 }
 
+#[pyclass(name = "Document", frozen)]
+struct PyDocument {
+    doc: PdfDocument,
+}
+
+#[pymethods]
+impl PyDocument {
+    fn __len__(&self) -> usize {
+        self.doc.page_count()
+    }
+
+    fn page(&self, py: Python<'_>, index: usize) -> PyResult<PyPage> {
+        let page = py.detach(|| self.doc.page(index)).map_err(map_err)?;
+        Ok(PyPage {
+            page: Arc::new(page),
+        })
+    }
+}
+
+fn pageful_color_to_py<'py>(
+    py: Python<'py>,
+    c: &Option<pageful::Color>,
+) -> PyResult<Bound<'py, PyAny>> {
+    Ok(match c {
+        None => py.None().into_bound(py),
+        Some(pageful::Color::Gray(g)) => g.into_pyobject(py)?.into_any(),
+        Some(pageful::Color::Tuple(parts)) => PyTuple::new(py, parts)?.into_any(),
+        Some(pageful::Color::Text(t)) => t.into_pyobject(py)?.into_any(),
+    })
+}
+
+fn word_dir_str(dir: pageful::Direction, text: &str) -> &'static str {
+    match dir {
+        pageful::Direction::Up | pageful::Direction::Down => "vertical",
+        pageful::Direction::Right | pageful::Direction::Left => {
+            if pageful::rtl::contains_rtl(text) {
+                "rtl"
+            } else {
+                "ltr"
+            }
+        }
+    }
+}
+
 #[pyclass(name = "Page")]
 struct PyPage {
     page: Arc<Page>,
@@ -449,6 +495,128 @@ impl PyPage {
         Ok(Self {
             page: Arc::new(page),
         })
+    }
+
+    #[getter]
+    fn has_pdf(&self) -> bool {
+        self.page.source_page().is_some()
+    }
+
+    fn source_parts<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(None);
+        };
+        let chars: Vec<_> = src
+            .chars
+            .iter()
+            .map(|c| (c.x0, c.top, c.x1, c.bottom, c.text.as_str()))
+            .collect();
+        let mut words = Vec::with_capacity(src.words.len());
+        for w in &src.words {
+            let style = (
+                w.font.as_deref(),
+                w.size,
+                w.bold,
+                w.italic,
+                pageful_color_to_py(py, &w.color)?,
+                w.is_ocr,
+                w.split_left,
+                word_dir_str(w.direction, &w.text),
+                w.underline,
+                w.strike,
+                w.highlight,
+            );
+            words.push((
+                (w.x0, w.top, w.x1, w.bottom, w.text.as_str()),
+                w.chars.clone(),
+                style,
+            ));
+        }
+        let mut lines = Vec::with_capacity(src.lines.len());
+        for l in &src.lines {
+            lines.push((
+                l.x0,
+                l.top,
+                l.x1,
+                l.bottom,
+                l.linewidth,
+                l.stroked,
+                pageful_color_to_py(py, &l.stroke_color)?,
+                l.source.as_str(),
+            ));
+        }
+        let mut rects = Vec::with_capacity(src.rects.len());
+        for r in &src.rects {
+            let colors = (
+                pageful_color_to_py(py, &r.stroke_color)?,
+                pageful_color_to_py(py, &r.fill_color)?,
+            );
+            rects.push((
+                (r.x0, r.top, r.x1, r.bottom),
+                r.linewidth,
+                r.stroked,
+                r.filled,
+                colors,
+            ));
+        }
+        let bbox = (src.bbox.x0, src.bbox.top, src.bbox.x1, src.bbox.bottom);
+        let tup = (chars, src.page_chars.clone(), words, lines, rects, bbox).into_pyobject(py)?;
+        Ok(Some(tup))
+    }
+
+    #[pyo3(signature = (dpi=144.0, *, area=None))]
+    fn render<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f32,
+        area: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<(Bound<'py, PyBytes>, usize, usize, &'static str)> {
+        let crop = match area {
+            Some(a) if !a.is_none() => Some(py_to_bbox(a)?),
+            _ => None,
+        };
+        let page = Arc::clone(&self.page);
+        let image = py
+            .detach(|| match crop {
+                Some(b) => page.render_area(b, dpi),
+                None => page.render(dpi),
+            })
+            .map_err(map_err)?;
+        let mode = match image.format {
+            pageful::PixelFormat::Gray => "L",
+            pageful::PixelFormat::Rgb => "RGB",
+            pageful::PixelFormat::Rgba => "RGBA",
+        };
+        Ok((
+            PyBytes::new(py, &image.data),
+            image.width,
+            image.height,
+            mode,
+        ))
+    }
+
+    #[pyo3(signature = (dpi=144.0, *, area=None))]
+    fn render_png<'py>(
+        &self,
+        py: Python<'py>,
+        dpi: f32,
+        area: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let crop = match area {
+            Some(a) if !a.is_none() => Some(py_to_bbox(a)?),
+            _ => None,
+        };
+        let page = Arc::clone(&self.page);
+        let png = py
+            .detach(|| {
+                let image = match crop {
+                    Some(b) => page.render_area(b, dpi)?,
+                    None => page.render(dpi)?,
+                };
+                image.to_png().map_err(|e| Error::Pdf(e.to_string()))
+            })
+            .map_err(map_err)?;
+        Ok(PyBytes::new(py, &png))
     }
 
     #[getter]
@@ -541,6 +709,25 @@ impl PyPage {
 }
 
 #[pyfunction]
+#[pyo3(signature = (data, password="", words=false))]
+fn open_pdf(
+    py: Python<'_>,
+    data: &Bound<'_, PyBytes>,
+    password: &str,
+    words: bool,
+) -> PyResult<PyDocument> {
+    let bytes = data.as_bytes().to_vec();
+    let opts = OpenOptions {
+        password: password.to_string(),
+        words,
+    };
+    let doc = py
+        .detach(|| PdfDocument::from_bytes_with_options(bytes, &opts))
+        .map_err(map_err)?;
+    Ok(PyDocument { doc })
+}
+
+#[pyfunction]
 fn parse_json(query: &str) -> PyResult<String> {
     let sel = Selector::parse(query).map_err(map_err)?;
     serde_json::to_string(&sel).map_err(|e| PyValueError::new_err(e.to_string()))
@@ -587,8 +774,10 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("InvalidColorError", py.get_type::<InvalidColorError>())?;
     m.add("InvalidBBoxError", py.get_type::<InvalidBBoxError>())?;
     m.add_class::<PySelector>()?;
+    m.add_class::<PyDocument>()?;
     m.add_class::<PyPage>()?;
     m.add_class::<PyRegion>()?;
+    m.add_function(wrap_pyfunction!(open_pdf, m)?)?;
     m.add_function(wrap_pyfunction!(parse_json, m)?)?;
     m.add_function(wrap_pyfunction!(referenced_fields, m)?)?;
     m.add_function(wrap_pyfunction!(select_indices, m)?)?;

@@ -107,6 +107,12 @@ def _adapt_madder_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
         raw_dir = getattr(el, "direction", None)
         direction = str(raw_dir) if raw_dir is not None else None
 
+        attrs: Dict[str, Any] = {}
+        for flag in ("underline", "strike", "highlight"):
+            val = getattr(el, flag, None)
+            if isinstance(val, bool):
+                attrs[flag] = val
+
         out.append(
             {
                 "kind": kind,
@@ -126,7 +132,7 @@ def _adapt_madder_elements(elements: Iterable[Any]) -> List[Dict[str, Any]]:
                 "confidence": (
                     float(el.confidence) if getattr(el, "confidence", None) is not None else None
                 ),
-                "attrs": {},
+                "attrs": attrs,
             }
         )
     return out

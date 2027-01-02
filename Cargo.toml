@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/boxselect", "crates/boxselect-py", "crates/boxselect-wasm", "crates/boxselect-pdf-wasm"]
+members = ["crates/boxselect", "crates/boxselect-py", "crates/boxselect-wasm"]
 resolver = "2"
 
 [workspace.package]

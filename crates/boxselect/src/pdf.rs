@@ -350,6 +350,21 @@ impl Page {
         let pf_box = pageful::BBox::new(area.x0, area.top, area.x1, area.bottom);
         src.render_area(pf_box, dpi).map_err(map_pageful_err)
     }
+
+    /// Render the element at *index* to RGBA pixels at *dpi* pixels per inch.
+    ///
+    /// For line elements, expands the drawing area by half the stroke width on both sides
+    /// (with at least one pixel of thickness at *dpi*) without changing [`Element::bbox`].
+    pub fn render_element(&self, index: usize, dpi: f32) -> Result<pageful::ImageBuf, Error> {
+        let el = self.elements.get(index).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "element index {index} out of range (page has {} elements)",
+                self.elements.len()
+            ))
+        })?;
+        let area = match_render_bbox(el, dpi)?;
+        self.render_area(area, dpi)
+    }
 }
 
 /// Compute the drawing area for a matched element, expanding zero-thickness or thin line matches
@@ -389,7 +404,6 @@ impl Match<'_> {
     /// For line matches, expands the drawing area by half the stroke width on both sides
     /// (with at least one pixel of thickness at *dpi*) without changing [`Element::bbox`].
     pub fn render(&self, dpi: f32) -> Result<pageful::ImageBuf, Error> {
-        let area = match_render_bbox(self.element(), dpi)?;
-        self.page.render_area(area, dpi)
+        self.page.render_element(self.index(), dpi)
     }
 }

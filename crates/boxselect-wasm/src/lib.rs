@@ -12,9 +12,10 @@ use std::str::FromStr;
 
 use boxselect::{
     format_hex, infer_style_from_font as core_infer_style, ocr_score as core_ocr_score, BBox,
-    CrossSize, Dir, Direction, Element, Error, Overlap, Page as CorePage, Region as CoreRegion,
-    RegionOptions, Selector,
+    CrossSize, Dir, Direction, Element, Error, OpenOptions, Overlap, Page as CorePage,
+    PdfDocument as CorePdfDocument, Region as CoreRegion, RegionOptions, Selector,
 };
+use pageful::{Color as PfColor, Direction as PfDirection, ImageBuf};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -74,6 +75,55 @@ export interface FontStyleResult {
   bold: boolean | null;
   italic: boolean | null;
 }
+
+export interface OpenOptionsInput {
+  password?: string;
+  words?: boolean;
+}
+
+export type PdfColor = number | number[] | string | null;
+
+export interface PdfWord {
+  x0: number;
+  top: number;
+  x1: number;
+  bottom: number;
+  text: string;
+  font: string | null;
+  size: number | null;
+  bold: boolean | null;
+  italic: boolean | null;
+  color: PdfColor;
+  isOcr: boolean;
+  splitLeft: boolean;
+  direction: "ltr" | "rtl" | "vertical";
+  underline: boolean;
+  strike: boolean;
+  highlight: boolean;
+}
+
+export interface PdfLine {
+  x0: number;
+  top: number;
+  x1: number;
+  bottom: number;
+  linewidth: number;
+  stroked: boolean;
+  strokeColor: PdfColor;
+  source: string;
+}
+
+export interface PdfRect {
+  x0: number;
+  top: number;
+  x1: number;
+  bottom: number;
+  linewidth: number;
+  stroked: boolean;
+  filled: boolean;
+  strokeColor: PdfColor;
+  fillColor: PdfColor;
+}
 "#;
 
 #[wasm_bindgen]
@@ -86,6 +136,9 @@ extern "C" {
 
     #[wasm_bindgen(typescript_type = "RegionOptionsInput")]
     pub type JsRegionOptionsInput;
+
+    #[wasm_bindgen(typescript_type = "OpenOptionsInput")]
+    pub type JsOpenOptionsInput;
 
     #[wasm_bindgen(typescript_type = "FontStyleResult")]
     pub type JsFontStyle;
@@ -394,6 +447,15 @@ impl Match {
         self.dir_impl(Direction::Right, options)
     }
 
+    pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
+        let d = validate_dpi(dpi)?;
+        let image = self
+            .page
+            .render_element(self.index, d)
+            .map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+
     fn dir_impl(
         &self,
         dir: Direction,
@@ -559,6 +621,15 @@ impl Region {
             region: Rc::new(region),
         }))
     }
+
+    pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
+        let d = validate_dpi(dpi)?;
+        let image = self
+            .page
+            .render_area(self.region.bbox, d)
+            .map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
 }
 
 /// Stateful browser handle holding parsed elements inside WASM memory so live
@@ -665,4 +736,321 @@ impl Page {
             region: Rc::new(region),
         }))
     }
+
+    #[wasm_bindgen(getter)]
+    pub fn bbox(&self) -> Vec<f64> {
+        match self.page.source_page() {
+            Some(src) => vec![src.bbox.x0, src.bbox.top, src.bbox.x1, src.bbox.bottom],
+            None => vec![0.0, 0.0, self.page.width, self.page.height],
+        }
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn words(&self) -> Result<JsValue, JsValue> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let out: Vec<JsPdfWord<'_>> = src
+            .words
+            .iter()
+            .map(|w| JsPdfWord {
+                x0: w.x0,
+                top: w.top,
+                x1: w.x1,
+                bottom: w.bottom,
+                text: &w.text,
+                font: w.font.as_deref(),
+                size: w.size,
+                bold: w.bold,
+                italic: w.italic,
+                color: w.color.as_ref().map(JsPdfColor::from_pf),
+                is_ocr: w.is_ocr,
+                split_left: w.split_left,
+                direction: pf_dir_str(w.direction, &w.text),
+                underline: w.underline,
+                strike: w.strike,
+                highlight: w.highlight,
+            })
+            .collect();
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+        out.serialize(&serializer).map_err(js_serde_err)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn lines(&self) -> Result<JsValue, JsValue> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let out: Vec<JsPdfLine<'_>> = src
+            .lines
+            .iter()
+            .map(|l| JsPdfLine {
+                x0: l.x0,
+                top: l.top,
+                x1: l.x1,
+                bottom: l.bottom,
+                linewidth: l.linewidth,
+                stroked: l.stroked,
+                stroke_color: l.stroke_color.as_ref().map(JsPdfColor::from_pf),
+                source: &l.source,
+            })
+            .collect();
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+        out.serialize(&serializer).map_err(js_serde_err)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn rects(&self) -> Result<JsValue, JsValue> {
+        let Some(src) = self.page.source_page() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        let out: Vec<JsPdfRect<'_>> = src
+            .rects
+            .iter()
+            .map(|r| JsPdfRect {
+                x0: r.x0,
+                top: r.top,
+                x1: r.x1,
+                bottom: r.bottom,
+                linewidth: r.linewidth,
+                stroked: r.stroked,
+                filled: r.filled,
+                stroke_color: r.stroke_color.as_ref().map(JsPdfColor::from_pf),
+                fill_color: r.fill_color.as_ref().map(JsPdfColor::from_pf),
+            })
+            .collect();
+        let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+        out.serialize(&serializer).map_err(js_serde_err)
+    }
+
+    pub fn render(&self, dpi: Option<f64>) -> Result<RenderedImage, JsValue> {
+        let d = validate_dpi(dpi)?;
+        let image = self.page.render(d).map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+
+    #[wasm_bindgen(js_name = renderArea)]
+    pub fn render_area(
+        &self,
+        bbox: JsBBoxInput,
+        dpi: Option<f64>,
+    ) -> Result<RenderedImage, JsValue> {
+        let b: BBox = serde_wasm_bindgen::from_value(bbox.into())
+            .map_err(|e| js_typed_err("invalid_bbox", &e.to_string()))?;
+        let d = validate_dpi(dpi)?;
+        let image = self.page.render_area(b, d).map_err(js_core_err)?;
+        Ok(RenderedImage { image })
+    }
+}
+
+fn validate_dpi(dpi: Option<f64>) -> Result<f32, JsValue> {
+    let d = dpi.unwrap_or(144.0);
+    if !d.is_finite() || d <= 0.0 {
+        return Err(js_typed_err(
+            "invalid_argument",
+            &format!("dpi must be a positive finite number, got {d}"),
+        ));
+    }
+    Ok(d as f32)
+}
+
+const ALLOWED_OPEN_OPTION_KEYS: &[&str] = &["password", "words"];
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct JsOpenOptions {
+    password: Option<String>,
+    words: Option<bool>,
+}
+
+fn parse_open_opts(options: Option<JsOpenOptionsInput>) -> Result<OpenOptions, JsValue> {
+    let Some(opts_wrapped) = options else {
+        return Ok(OpenOptions::default());
+    };
+    let options: JsValue = opts_wrapped.into();
+    if options.is_undefined() || options.is_null() {
+        return Ok(OpenOptions::default());
+    }
+    if !options.is_object() || js_sys::Array::is_array(&options) {
+        return Err(js_typed_err(
+            "invalid_argument",
+            "open() options must be a plain object",
+        ));
+    }
+    let keys = js_sys::Object::keys(&js_sys::Object::from(options.clone()));
+    for k in keys.iter() {
+        let Some(name) = k.as_string() else {
+            continue;
+        };
+        if !ALLOWED_OPEN_OPTION_KEYS.contains(&name.as_str()) {
+            return Err(js_typed_err(
+                "invalid_argument",
+                &format!("unknown open() option {name:?}"),
+            ));
+        }
+    }
+    let raw: JsOpenOptions = serde_wasm_bindgen::from_value(options).map_err(js_serde_err)?;
+    Ok(OpenOptions {
+        password: raw.password.unwrap_or_default(),
+        words: raw.words.unwrap_or(false),
+    })
+}
+
+fn pf_dir_str(dir: PfDirection, text: &str) -> &'static str {
+    match dir {
+        PfDirection::Up | PfDirection::Down => "vertical",
+        PfDirection::Right | PfDirection::Left => {
+            if pageful::rtl::contains_rtl(text) {
+                "rtl"
+            } else {
+                "ltr"
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum JsPdfColor<'a> {
+    Gray(f64),
+    Tuple(&'a [f64]),
+    Text(&'a str),
+}
+
+impl<'a> JsPdfColor<'a> {
+    fn from_pf(c: &'a PfColor) -> Self {
+        match c {
+            PfColor::Gray(g) => JsPdfColor::Gray(*g),
+            PfColor::Tuple(parts) => JsPdfColor::Tuple(parts),
+            PfColor::Text(s) => JsPdfColor::Text(s),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsPdfWord<'a> {
+    x0: f64,
+    top: f64,
+    x1: f64,
+    bottom: f64,
+    text: &'a str,
+    font: Option<&'a str>,
+    size: Option<f64>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    color: Option<JsPdfColor<'a>>,
+    is_ocr: bool,
+    split_left: bool,
+    direction: &'static str,
+    underline: bool,
+    strike: bool,
+    highlight: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsPdfLine<'a> {
+    x0: f64,
+    top: f64,
+    x1: f64,
+    bottom: f64,
+    linewidth: f64,
+    stroked: bool,
+    stroke_color: Option<JsPdfColor<'a>>,
+    source: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsPdfRect<'a> {
+    x0: f64,
+    top: f64,
+    x1: f64,
+    bottom: f64,
+    linewidth: f64,
+    stroked: bool,
+    filled: bool,
+    stroke_color: Option<JsPdfColor<'a>>,
+    fill_color: Option<JsPdfColor<'a>>,
+}
+
+/// RGBA pixel buffer returned by `page.render()`, `page.renderArea()`, `region.render()`, and `match.render()`.
+#[wasm_bindgen]
+pub struct RenderedImage {
+    image: ImageBuf,
+}
+
+#[wasm_bindgen]
+impl RenderedImage {
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> usize {
+        self.image.width
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> usize {
+        self.image.height
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn data(&self) -> js_sys::Uint8Array {
+        js_sys::Uint8Array::from(&self.image.data[..])
+    }
+
+    /// Encode this image as PNG bytes.
+    pub fn png(&self) -> Result<js_sys::Uint8Array, JsValue> {
+        let bytes = self
+            .image
+            .to_png()
+            .map_err(|e| js_typed_err("pdf_error", &e.to_string()))?;
+        Ok(js_sys::Uint8Array::from(&bytes[..]))
+    }
+}
+
+/// An open PDF document in WebAssembly backed by `pageful`.
+#[wasm_bindgen]
+pub struct PdfDocument {
+    doc: Option<CorePdfDocument>,
+}
+
+#[wasm_bindgen]
+impl PdfDocument {
+    #[wasm_bindgen(getter, js_name = pageCount)]
+    pub fn page_count(&self) -> Result<usize, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        Ok(doc.page_count())
+    }
+
+    pub fn page(&self, index: f64) -> Result<Page, JsValue> {
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or_else(|| js_typed_err("pdf_error", "PDF document has been closed"))?;
+        if !index.is_finite() || index.fract() != 0.0 || index < 0.0 {
+            return Err(js_typed_err(
+                "index_out_of_range",
+                &format!("page index must be a non-negative integer, got {index}"),
+            ));
+        }
+        let core_page = doc.page(index as usize).map_err(js_core_err)?;
+        Ok(Page {
+            page: Rc::new(core_page),
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.doc = None;
+    }
+}
+
+/// Open a PDF from bytes in WebAssembly (`Uint8Array`), with optional `{ password, words }`.
+#[wasm_bindgen]
+pub fn open(bytes: &[u8], options: Option<JsOpenOptionsInput>) -> Result<PdfDocument, JsValue> {
+    let opts = parse_open_opts(options)?;
+    let doc = CorePdfDocument::from_bytes_with_options(bytes, &opts).map_err(js_core_err)?;
+    Ok(PdfDocument { doc: Some(doc) })
 }

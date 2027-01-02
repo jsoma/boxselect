@@ -1,9 +1,11 @@
 //! `boxselect`: provider-agnostic 2D document selector and directional region engine.
 //!
-//! Pure Rust, zero PDF/image/ML dependencies in the core, WASM-clean (`wasm32-unknown-unknown`).
-//! Callers supply positioned [`Element`] values (from `pdfplumber`, `PyMuPDF`, `pdf.js`, `hayro`,
-//! `PDFium`, `Poppler`, `PDFBox`, `PdfPig`, Textract, Azure Document Intelligence, Tesseract,
-//! RapidOCR, or `natural-pdf`), parse self-contained [`Selector`] strings, inspect
+//! Pure Rust, WASM-clean (`wasm32-unknown-unknown`), with built-in PDF opening via `pageful`
+//! enabled by default (disable default features with `default-features = false` for zero PDF
+//! dependencies). Callers can either open PDFs directly via [`open`] / [`open_bytes`] or supply
+//! positioned [`Element`] values (from `pdfplumber`, `PyMuPDF`, `pdf.js`, `hayro`, `PDFium`,
+//! `Poppler`, `PDFBox`, `PdfPig`, Textract, Azure Document Intelligence, Tesseract, RapidOCR,
+//! or `natural-pdf`), parse self-contained [`Selector`] strings, inspect
 //! [`Selector::referenced_fields`] for lazy style enrichment, run zero-copy
 //! [`Selector::select_indices`], and build directional [`Region`] crops via [`Page::find`].
 
